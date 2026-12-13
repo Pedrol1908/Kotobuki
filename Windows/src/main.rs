@@ -2,6 +2,7 @@
 mod beatnet;
 mod desktop;
 mod library;
+mod lyric_sources;
 mod net;
 mod pv;
 mod server;

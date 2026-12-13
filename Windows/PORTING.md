@@ -1,6 +1,6 @@
 # Windows 功能核对
 
-核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。0.7.0 的本地曲库、离线解码和恢复另见[本地功能清单](LOCAL.md)。新版与旧版歌词对照见[动画核对](MOTION.md)。0.6.0 的账号、下载和分享见[功能与验证范围](ACCOUNT.md)，0.5.0 的文字 PV 见[独立组件与许可](TextPV/README.md)，0.4.0 的音频更新见[音频移植说明](AUDIO.md)。界面详见[桌面布局对照](LAYOUT.md)和[动效验证方法](MOTION.md)。
+核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。0.8.0 的多歌词源、桌面窗口与通知见[歌词功能](LYRICS.md)。0.7.0 的本地曲库、离线解码和恢复另见[本地功能清单](LOCAL.md)。新版与旧版歌词对照见[动画核对](MOTION.md)。0.6.0 的账号、下载和分享见[功能与验证范围](ACCOUNT.md)，0.5.0 的文字 PV 见[独立组件与许可](TextPV/README.md)，0.4.0 的音频更新见[音频移植说明](AUDIO.md)。界面详见[桌面布局对照](LAYOUT.md)和[动效验证方法](MOTION.md)。
 
 - **已实测** 表示至少验证了表中所列路径。实际测量值和范围以每行说明为准。
 - **部分验证** 包括模拟数据测试，表示还有账号、服务、设备或交互没有覆盖。
@@ -8,7 +8,7 @@
 - Rust 文件位于 [src](src/)，前端位于 [ui](ui/)。集成测试见 [smoke.js](tests/smoke.js)。本版的实际结果随 GitHub Release 提供。
 - 上游 `NeteaseDirectClient`、`NeteaseAPI`、`NeteaseSocialAPI` 和 `NeteaseListenTogetherAPI` 对应 [net.rs](src/net.rs)、[catalog.js](ui/catalog.js)、[social.js](ui/social.js)、[messages.js](ui/messages.js) 及 [together.js](ui/together.js)。构建时从 Swift 文件提取允许的接口路径，动态资源 ID 限于十进制。Windows 另有歌手列表兼容请求和音频指纹、登录、云盘上传等专用通道。
 
-0.7.0 的 166 项中，43 项实测了表中所列路径，87 项仅部分验证，另有 10 项替代实现、9 项 Windows 对应功能和 17 项 Apple 专属功能。模拟账号测试不会向网易云发起真实写入。
+0.8.0 的 166 项中，43 项实测了表中所列路径，87 项仅部分验证，另有 10 项替代实现、9 项 Windows 对应功能和 17 项 Apple 专属功能。模拟账号测试不会向网易云发起真实写入。
 
 | 序号 | 上游功能 | 状态 | 主要实现 | 核对说明 |
 | ---: | --- | --- | --- | --- |
@@ -144,10 +144,10 @@
 | 130 | 歌词分享 | 部分验证 | lyric-share.js、player.js | 长按、连续选段、150 字上限、替换与复制已测。Web Share 或复制回退，真实外发待验。 |
 | 131 | 歌词自动跟随 | 部分验证 | player.js | 点击定位、右键复制、自动跟随和提前量。验证本地、线上播放进度与歌词。 |
 | 132 | 歌词提前量 | 部分验证 | player.js | 点击定位、右键复制、自动跟随和提前量。验证本地、线上播放进度与歌词。 |
-| 133 | 悬浮窗歌词 | 替代实现 | desktop.rs、player.js | 置顶歌词窗口、媒体信息、窗口标题及可选系统通知。取决于 WebView2 和系统通知权限。 |
-| 134 | 画中画歌词控制 | 替代实现 | desktop.rs、player.js | 置顶歌词窗口、媒体信息、窗口标题及可选系统通知。取决于 WebView2 和系统通知权限。 |
-| 135 | 系统播放信息歌词 | 替代实现 | desktop.rs、player.js | 置顶歌词窗口、媒体信息、窗口标题及可选系统通知。取决于 WebView2 和系统通知权限。 |
-| 136 | 通知歌词 | 替代实现 | desktop.rs、player.js | 置顶歌词窗口、媒体信息、窗口标题及可选系统通知。取决于 WebView2 和系统通知权限。 |
+| 133 | 悬浮窗歌词 | 替代实现 | desktop/floating.rs、floating.js | 在第二个 WebView2 窗口核对尺寸、样式、主行、翻译和下一句。锁定后的真实鼠标穿透、多屏位置恢复待验。 |
+| 134 | 画中画歌词控制 | 替代实现 | floating.js、player.js | Windows 置顶悬浮窗提供播放、暂停、上下一首、打开主界面、锁定和关闭。已用音频和双窗口测试控件，未使用 Apple 画中画服务。 |
+| 135 | 系统播放信息歌词 | 替代实现 | player.js | 可选择在标题和媒体元数据中显示歌词。系统播放面板的展示由 WebView2 和 Windows 决定。 |
+| 136 | 通知歌词 | 替代实现 | lyric-extras.js | 已模拟验证前后台、去重、封面、当前行、翻译、下句及撤回。真实通知需要系统和 WebView2 许可。 |
 | 137 | 实时活动歌词 | Apple 专属 | 上游 Apple 工程 | 保留原平台源码。没有在 Windows 上创建 Apple 原生活动、灵动岛、iOS 或 iPadOS 运行环境。 |
 | 138 | 灵动岛歌词 | Apple 专属 | 上游 Apple 工程 | 保留原平台源码。没有在 Windows 上创建 Apple 原生活动、灵动岛、iOS 或 iPadOS 运行环境。 |
 | 139 | iPhone 原生界面 | Apple 专属 | 上游 Apple 工程 | 保留原平台源码。没有在 Windows 上创建 Apple 原生活动、灵动岛、iOS 或 iPadOS 运行环境。 |
@@ -156,7 +156,7 @@
 | 142 | Mac 常驻底部播放器 | Windows 对应功能 | desktop.rs、ui/ | 按上游分栏和播放控制尺寸重排。[实测项目和适配差异](LAYOUT.md)列出覆盖范围。桌面歌词、多屏和部分硬件按键仍需实机联测。 |
 | 143 | Mac 沉浸式播放器 | Windows 对应功能 | desktop.rs、ui/ | 按上游分栏和播放控制尺寸重排。[实测项目和适配差异](LAYOUT.md)列出覆盖范围。桌面歌词、多屏和部分硬件按键仍需实机联测。 |
 | 144 | Mac 歌词与播放队列侧栏 | Windows 对应功能 | desktop.rs、ui/ | 按上游分栏和播放控制尺寸重排。[实测项目和适配差异](LAYOUT.md)列出覆盖范围。桌面歌词、多屏和部分硬件按键仍需实机联测。 |
-| 145 | Mac 桌面歌词与迷你播放器 | Windows 对应功能 | desktop.rs、ui/ | 按上游分栏和播放控制尺寸重排。[实测项目和适配差异](LAYOUT.md)列出覆盖范围。桌面歌词、多屏和部分硬件按键仍需实机联测。 |
+| 145 | Mac 桌面歌词与迷你播放器 | Windows 对应功能 | desktop/floating.rs、desktop.rs、floating.js | 置顶独立悬浮窗可调大小及锁定，迷你播放器有紧凑条和大封面。已用真实窗口核对控件和歌词同步，仍需物理多屏和不同 DPI 联测。 |
 | 146 | Mac 键盘与系统媒体控制 | Windows 对应功能 | desktop.rs、ui/ | 按上游分栏和播放控制尺寸重排。[实测项目和适配差异](LAYOUT.md)列出覆盖范围。桌面歌词、多屏和部分硬件按键仍需实机联测。 |
 | 147 | Apple Silicon 与 Intel 原生构建 | Apple 专属 | 上游 Apple 工程 | 本次构建面向 Windows x64。 |
 | 148 | 浅色与深色主题 | 已实测 | app.js、style.css | 深色及浅色主页与设置，也可跟随系统。 |

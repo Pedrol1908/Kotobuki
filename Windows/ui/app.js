@@ -105,8 +105,7 @@ const fmt = (x) => {
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const uniq = (list) => [...new Map(list.map((item) => [item.id, item])).values()];
 const web = (msg) => window.chrome?.webview?.postMessage(msg);
-const isTest = location.search === '?test',
-  overlay = location.search === '?overlay';
+const isTest = location.search === '?test';
 const runtimeErrors = [];
 if (isTest) {
   const recordError = (msg) => {
@@ -146,6 +145,47 @@ const defaults = {
   style: 'apple',
   melisma: true,
   flowSize: 27,
+  motionPreset: 'appleMusic26',
+  lyricWeight: 800,
+  focusScale: 1.02,
+  lineSpace: 48,
+  focusY: 0.25,
+  baseBlur: 0.8,
+  distanceBlur: 1.05,
+  dimAmount: 1,
+  lyricHz: 60,
+  lyricSource: 'automatic',
+  lyricAMLL: true,
+  lyricQQ: true,
+  lyricCatalog: [],
+  lyricSelected: '',
+  followLyrics: true,
+  followDelay: 3,
+  delayPerLine: 21,
+  delayIncrease: 5,
+  followingDelay: 48,
+  catchRatio: 0.97,
+  chaseGradient: 0.7,
+  settle: 0.74,
+  snap: 260,
+  movementBounce: true,
+  bounceAmount: 0.26,
+  bounceGradient: 0.85,
+  scaleBounce: true,
+  scaleDuration: 0.58,
+  scaleAmount: 0.32,
+  focusLead: 0,
+  longMode: 'word',
+  longThreshold: 950,
+  expansion: 0.05,
+  gradientWidth: 0.7,
+  gradientReduction: 0.65,
+  glowOnlyLong: true,
+  glowPower: 1.6,
+  romaScale: 0.65,
+  romaAlpha: 0.9,
+  romaRange: 'all',
+  translationRange: 'all',
   translationScale: 0.65,
   translationAlpha: 0.9,
   duet: true,
@@ -188,7 +228,29 @@ const defaults = {
   pvCustomized: false,
   pvSpeed: 1,
   pvPower: 1,
-  opacity: 0.86,
+  floatLocked: false,
+  floatTranslate: true,
+  floatNext: true,
+  floatAlign: 'left',
+  floatWeight: 700,
+  floatEffect: 'shadow',
+  floatScale: 1,
+  floatInk: 1,
+  floatGap: 6,
+  floatBack: 'transparent',
+  floatAlpha: 0.82,
+  floatBlur: 24,
+  floatCorner: 16,
+  notifyLyrics: false,
+  notifyArtwork: true,
+  notifyForeground: true,
+  notifyBackground: true,
+  notifyDismiss: true,
+  notifyTitle: '{歌名}',
+  notifySubtitle: true,
+  notifyArtist: '{作者}',
+  notifyContent: 'translation',
+  notifyFallback: false,
   home: ['daily', 'lists', 'new', 'tailored', 'albums', 'podcasts'],
   hidden: [],
   intro: false,
@@ -273,7 +335,6 @@ async function api(path, data = {}, mode = 'e+', raw = false) {
   return d;
 }
 function persist(now = false) {
-  if (overlay) return;
   clearTimeout(saveJob);
   if (!now) {
     saveJob = setTimeout(() => persist(true), 280);
@@ -382,7 +443,7 @@ function navSelection() {
   list.style.setProperty('--selection-height', active.offsetHeight + 'px');
 }
 window.addEventListener('resize', () => {
-  if (!overlay && !document.body.classList.contains('resizing')) navSelection();
+  if (!document.body.classList.contains('resizing')) navSelection();
 });
 function heading(title, tools = '') {
   return `<header><h1>${esc(title)}</h1><div class="tools">${tools}</div></header>`;
@@ -585,6 +646,27 @@ $('#query').oninput = () => {
   }, 250);
 };
 function applyTheme() {
+  const custom = prefs.motionPreset === 'custom' && prefs.style === 'apple';
+  document.body.classList.toggle('customFlow', custom && !prefs.melisma);
+  document.body.classList.toggle('customBlur', custom);
+  document.body.classList.toggle('focusRoma', prefs.romaRange === 'focused');
+  document.body.classList.toggle('focusTranslation', prefs.translationRange === 'focused');
+  document.body.classList.toggle('onlyLong', prefs.glowOnlyLong);
+  for (const [name, value] of Object.entries({
+    'roman-size': prefs.romaScale + 'em',
+    'roman-alpha': prefs.romaAlpha,
+    'lyric-weight': prefs.lyricWeight,
+    'focus-scale': prefs.focusScale,
+    'custom-gap': prefs.lineSpace / 2 + 'px',
+    'base-blur': prefs.baseBlur + 'px',
+    'far-blur': prefs.baseBlur * (prefs.melisma ? 2 : 1 + prefs.distanceBlur) + 'px',
+    'line-dim': 1 - 0.6 * prefs.dimAmount,
+    'focus-curve': motion.bounceCurve(prefs.scaleBounce ? prefs.scaleAmount : 0),
+    'focus-duration': prefs.scaleDuration + 's',
+    'glow-power': prefs.glowPower,
+    feather: 100 * prefs.gradientWidth * (1 - prefs.gradientReduction) + '%',
+  }))
+    document.documentElement.style.setProperty('--' + name, value);
   document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.style.setProperty('--size', prefs.lyricSize + 'px');
   document.documentElement.style.setProperty('--size-factor', prefs.lyricSize / defaults.lyricSize);
@@ -592,7 +674,6 @@ function applyTheme() {
   document.documentElement.style.setProperty('--translation-size', prefs.translationScale + 'em');
   document.documentElement.style.setProperty('--translation-alpha', prefs.translationAlpha);
   document.body.classList.toggle('melisma', prefs.melisma && prefs.style === 'apple');
-  document.documentElement.style.setProperty('--opacity', prefs.opacity);
   document.body.classList.toggle('moving', prefs.blur);
   document.body.classList.toggle('glow', prefs.glow);
   document.body.dataset.lift = prefs.lift;
@@ -606,9 +687,14 @@ async function boot() {
   const data = await rpc('init');
   version = data.version;
   tracks = data.tracks;
-  if (!overlay) await localMusic.load();
+  await localMusic.load();
   const st = data.state || {};
   prefs = { ...structuredClone(defaults), ...st.prefs };
+  if (st.prefs && !Object.hasOwn(st.prefs, 'floatAlpha') && Number.isFinite(st.prefs.opacity)) {
+    prefs.floatAlpha = Math.min(1, Math.max(0, st.prefs.opacity));
+    if (prefs.floatAlpha !== 0.86) prefs.floatBack = 'dark';
+    delete prefs.opacity;
+  }
   // Migrate an existing user's size, timing and word choices once.
   if (st.prefs && !Object.hasOwn(st.prefs, 'melisma')) {
     if (st.prefs.lyricSize && st.prefs.lyricSize !== 29) prefs.flowSize = Math.max(20, st.prefs.lyricSize);
@@ -626,10 +712,6 @@ async function boot() {
   counts = st.counts || {};
   resumeAt = st.position || 0;
   applyTheme();
-  if (overlay) {
-    startOverlay();
-    return;
-  }
   const viewerLoaded = textPV.load(data.textPV);
   if (isTest) await viewerLoaded;
   $('#edges').innerHTML = ['n', 's', 'e', 'w', 'nw', 'ne', 'se', 'sw']
@@ -647,6 +729,7 @@ async function boot() {
   };
   measureShelves();
   initPlayer();
+  if (!isTest) web('lyrics-restore');
   nav();
   go('home');
   if (data.logged)
@@ -676,8 +759,7 @@ function loadScript(src) {
 }
 window.addEventListener('unhandledrejection', (e) => problem(e.reason));
 window.addEventListener('pagehide', () => {
-  if (!overlay) {
-    reportEnd();
-    persist(true);
-  }
+  lyricNotices.clear();
+  reportEnd();
+  persist(true);
 });

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>悬浮歌词</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="floating.css" />
+  </head>
+  <body>
+    <div id="back" aria-hidden="true"><img alt="" hidden /></div>
+    <div id="content" aria-live="polite">
+      <div id="song" hidden></div>
+      <div id="lyric"></div>
+      <div id="translation" hidden></div>
+      <div id="nextLine" hidden></div>
+    </div>
+    <div id="controls" role="toolbar" aria-label="歌词控制">
+      <button id="showMain" title="打开主界面">
+        <svg class="i" viewBox="0 0 24 24"><path d="M2 4h20v16H2zM2 9h20M5 6.5h.2M8 6.5h.2" /></svg>
+      </button>
+      <button id="prev" title="上一首">
+        <svg class="i prev" viewBox="0 0 24 24"><path d="M22 5 12 11V5L1 12l11 7v-6l10 6z" /></svg>
+      </button>
+      <button id="toggle" title="播放">
+        <svg class="i play" viewBox="0 0 24 24"><path d="M5 4 20 12 5 20Z" /></svg>
+      </button>
+      <button id="next" title="下一首">
+        <svg class="i next" viewBox="0 0 24 24"><path d="M2 5l10 6V5l11 7-11 7v-6L2 19z" /></svg>
+      </button>
+      <button id="lock" title="锁定歌词位置">
+        <svg class="i" viewBox="0 0 24 24"><path d="M6 10h12v11H6zM9 10V6a4 4 0 0 1 8 0" /></svg>
+      </button>
+      <button id="close" title="关闭悬浮歌词">
+        <svg class="i" viewBox="0 0 24 24"><path d="M4 4l16 16M20 4 4 20" /></svg>
+      </button>
+    </div>
+    <div id="edges" aria-hidden="true"></div>
+    <script src="floating.js"></script>
+  </body>
+</html>

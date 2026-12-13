@@ -1,0 +1,147 @@
+html,
+body {
+  background: transparent;
+}
+body {
+  display: grid;
+  align-items: center;
+  position: relative;
+  cursor: move;
+  visibility: hidden;
+}
+body.ready {
+  visibility: visible;
+}
+body.locked,
+#controls {
+  cursor: default;
+}
+body.locked #edges {
+  display: none;
+}
+#back {
+  position: absolute;
+  inset: 0;
+  background: var(--surface);
+  border-radius: var(--corner);
+  overflow: hidden;
+  opacity: var(--alpha);
+  pointer-events: none;
+  transition: opacity 160ms ease-out;
+}
+body[data-back='transparent']:not(.hover) #back {
+  opacity: 0;
+}
+body.hover #back:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid #ffffff2e;
+}
+body[data-back='light'] {
+  color: #202027;
+}
+body[data-back='light'] #back {
+  background: white;
+}
+body:is([data-back='dark'], [data-back='blurredArtwork']) {
+  color: white;
+}
+body:is([data-back='dark'], [data-back='blurredArtwork']) #back {
+  background: black;
+}
+#back img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.18);
+  filter: blur(var(--blur));
+  opacity: 0.72;
+}
+#content {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap);
+  font-size: calc(var(--scale) * 26px);
+  line-height: 1.24;
+  text-align: var(--align);
+  padding: 10px 14px;
+  pointer-events: none;
+}
+body.hover #content {
+  padding-top: 44px;
+}
+#content > div {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+#content > #lyric {
+  font-weight: var(--weight);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  opacity: var(--ink);
+}
+#content > :not(#song) {
+  text-shadow: var(--shadow);
+}
+#song {
+  font-size: 11px;
+  opacity: 0.72;
+}
+#translation,
+#nextLine {
+  opacity: calc(var(--ink) * 0.72);
+}
+#content > #translation {
+  font-size: calc(var(--scale) * 14px);
+  font-weight: 500;
+}
+#nextLine {
+  font-size: calc(var(--scale) * 17px);
+}
+#controls {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  display: flex;
+  gap: 8px;
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+  pointer-events: none;
+}
+.hover #controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+#controls button {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+#controls .i {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  stroke-width: 2.15;
+}
+#controls button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+#toggle {
+  color: var(--red);
+}
+@media (prefers-reduced-motion: reduce) {
+  #controls,
+  #back {
+    transition: none;
+  }
+}

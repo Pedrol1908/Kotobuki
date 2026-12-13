@@ -64,6 +64,286 @@
       assert(v.length === 1 && v[0].words[1].len === 900 && v[0].translation === 'Hello', 'YRC / 翻译对齐');
       assert(parseLyric('[00:01.3][00:04.05]hello')[1].at === 4050, 'LRC 多时间戳');
     });
+    await group('歌词来源与优先级', async () => {
+      const song = {
+        id: 990550,
+        name: '晴天 (现场)',
+        ar: [{ name: '小雨' }],
+        dt: 185600,
+        al: { name: '风云' },
+      };
+      const meta = lyricSources.metadata(song),
+        match = { ...meta, id: 4, title: '晴天', duration: 181 };
+      const doc =
+        '<tt xmlns="http://www.w3.org/ns/ttml"><head><metadata><meta key="ncmMusicId" value="990550"/><meta key="musicName" value="晴天"/></metadata></head><body><div><p begin="1s" end="2s">阳光</p></div></body></tt>';
+      const ncm = { lrc: { lyric: '[00:01.00]星星' } };
+      const qrc = '[ar:小雨]\n[1000,1200]天(1000,400)空(1400,800)';
+      const tags = lyricSources.qrc(qrc);
+      assert(
+        meta.duration === 185 &&
+          tags === '[1000,1200](1000,400,0)天(1400,800,0)空' &&
+          parseLyric(tags)[0].words[1].at === 1400,
+        'QQ 逐字时长和正文转为统一时间轴',
+      );
+      assert(
+        lyricSources.score(match, meta) > 0.66 &&
+          !lyricSources.score({ ...match, artist: '星星' }, meta) &&
+          !lyricSources.score({ ...match, duration: 194 }, meta) &&
+          !lyricSources.score({ ...match, title: '别曲' }, meta),
+        'QQ 匹配校验歌名、歌手和八秒时长容差',
+      );
+      assert(
+        lyricSources.matches(doc, meta) &&
+          !lyricSources.matches(doc, { ...meta, id: 200 }) &&
+          !lyricSources.matches(doc, { ...meta, title: '别曲' }) &&
+          !lyricSources.matches('<html/>', meta),
+        'AMLL 排除错号、错名与无效文档',
+      );
+      const parse = (text) => decodeLyrics(lyricSources.parseCustom(text))[0];
+      assert(
+        parse('\uFEFF[00:02]月光').at === 2000 &&
+          parse(doc).text === '阳光' &&
+          parse(JSON.stringify({ ...ncm, tlyric: { lyric: '[00:01]Stars' } })).translation === 'Stars',
+        '自定义歌词支持 LRC、TTML 和嵌套 JSON 翻译',
+      );
+      const url = 'https://example.org/{id}?q={title}&s={artist}&a={album}&t={duration}';
+      const rendered = new URL(lyricSources.template(url, { ...meta, title: 'A & B?#' }));
+      assert(
+        rendered.pathname === '/990550' &&
+          rendered.searchParams.get('q') === 'A & B?#' &&
+          rendered.searchParams.get('a') === meta.album &&
+          rendered.searchParams.get('s') === meta.artist &&
+          rendered.searchParams.get('t') === '185',
+        '模板参数逐项编码，不会注入额外参数',
+      );
+      const throws = (fn) => {
+        try {
+          fn();
+          return false;
+        } catch {
+          return true;
+        }
+      };
+      assert(
+        [
+          'http://example.org',
+          'https://u:p@example.org/',
+          'https://{artist}.org/',
+          'https://example.org/{unknown}',
+          'file:///a',
+        ].every((raw) => throws(() => lyricSources.template(raw, meta))) &&
+          throws(() => parse('一段普通文本')),
+        '拒绝不可信模板格式和无时间歌词',
+      );
+      const pref = { ...defaults },
+        calls = [],
+        previews = [];
+      let available = false;
+      const request = async (source, args) => {
+        calls.push(source);
+        if (source === 'amll') return available ? doc : '';
+        if (source === 'qqSearch') return [{ ...match, artist: '别人' }, match];
+        if (source === 'qqLyrics')
+          return args.verbatim
+            ? { timed: true, lyric: qrc, translation: '[00:01]Sky' }
+            : { lyric: '[00:01]天空' };
+        if (source === 'custom' && args.url === lyricSources.template(url, meta))
+          return JSON.stringify({ syncedLyrics: '[00:02]飞鸟' });
+        throw Error('意外的歌词请求');
+      };
+      const resolve = () =>
+        lyricSources.resolve(
+          song,
+          async () => ncm,
+          (d) => previews.push(d),
+          () => true,
+          pref,
+          request,
+        );
+      const first = await resolve();
+      assert(
+        previews[0] === ncm &&
+          decodeLyrics(first)[0].translation === 'Sky' &&
+          first.yrc.lyric === tags &&
+          calls.filter((x) => x === 'qqLyrics').length === 2,
+        '网易云先显示，自动匹配 QQ 逐字与逐行回退',
+      );
+      const timed = { ...ncm, yrc: { lyric: tags } };
+      assert(
+        lyricSources.best(timed, null, first) === timed &&
+          lyricSources.best(ncm, null, { lrc: first.lrc }) === ncm,
+        '已显示的网易云逐字歌词和逐行歌词不被同档 QQ 覆盖',
+      );
+      available = true;
+      const upgraded = await resolve();
+      assert(
+        previews.at(-1) === first &&
+          upgraded.lrc.lyric === doc &&
+          calls.filter((x) => x === 'qqSearch').length === 1,
+        '匹配缓存立即显示并允许 AMLL 升级，复用已核验的 QQ 曲目',
+      );
+      available = false;
+      assert((await resolve()) === upgraded, '第三方临时失败不会使缓存降级');
+      pref.lyricSource = 'netease';
+      calls.length = 0;
+      assert((await resolve()) === ncm && calls.length === 0, '指定网易云时不请求任何其他歌词源');
+      pref.lyricSource = 'custom';
+      pref.lyricCatalog = [{ id: 'local', template: url }];
+      pref.lyricSelected = 'local';
+      assert(
+        decodeLyrics(await resolve())[0].text === '飞鸟' &&
+          (await resolve()).lrc.lyric === '[00:02]飞鸟' &&
+          calls.join() === 'custom',
+        '自定义地址按选择请求并复用缓存',
+      );
+      lyricSources.clear();
+    });
+    await group('切歌与歌词来源设置', async () => {
+      const old = { queue, current, prefs: structuredClone(prefs), api, profile, lyrics, lyricData };
+      const first = { id: 990551, name: '示例甲' },
+        second = { id: 990552, name: '示例乙' };
+      try {
+        queue = [];
+        const container = document.createElement('div');
+        container.hidden = true;
+        document.body.append(container);
+        try {
+          container.innerHTML = lyricSourceSettings();
+          const click = (a) => $('[data-a=' + a + ']', container).click();
+          click('editLyricSource');
+          $('[data-name]', container).value = '自检';
+          $('[data-template]', container).value = 'http://example.org';
+          click('storeLyricSource');
+          assert(
+            $('[role=alert]', container).textContent && !prefs.lyricCatalog.length,
+            '编辑器内提示 HTTPS 校验失败',
+          );
+          $('[data-template]', container).value = 'https://example.org/{id}';
+          click('storeLyricSource');
+          assert(
+            prefs.lyricSource === 'custom' && prefs.lyricSelected === prefs.lyricCatalog[0].id,
+            '新建歌词源并自动选用',
+          );
+          click('editLyricSource');
+          click('removeLyricSource');
+          assert(
+            prefs.lyricSource === 'automatic' && !prefs.lyricCatalog.length && !prefs.lyricSelected,
+            '移除最后一个自定义源回到自动模式',
+          );
+        } finally {
+          container.remove();
+        }
+        const calls = [];
+        profile = { userId: 1234 };
+        api = async (path, data, mode) => {
+          calls.push([path, data, mode]);
+          return { lrc: '[00:01]云盘' };
+        };
+        const uploaded = simpleSong({ ...first, pc: {}, cloudId: 771 });
+        const embedded = await lyricData(uploaded);
+        assert(
+          uploaded.isCloudUpload &&
+            embedded.lrc.lyric === '[00:01]云盘' &&
+            calls.length === 1 &&
+            calls[0][0] === 'cloud/lyric/get' &&
+            calls[0][1].songId === 771 &&
+            calls[0][1].userId === 1234 &&
+            calls[0][2] === 'e',
+          '云盘上传标记保留且使用账户内嵌歌词',
+        );
+        const local = await lyricData({ id: 'local:test', local: true, lyrics: '[00:01]本地' });
+        assert(local.lrc.lyric === '[00:01]本地' && calls.length === 1, '本地内嵌歌词无需联网');
+        api = async () => ({ pureMusic: true });
+        assert((await neteaseLyrics(first.id)).instrumental, '纯音乐缺少歌词时提供提示');
+        queue = [first, second];
+        current = 0;
+        const pending = [];
+        lyricData = async (t, show, isCurrent) =>
+          new Promise((resolve) => pending.push({ show, isCurrent, resolve }));
+        const a = loadLyrics(first);
+        current = 1;
+        const b = loadLyrics(second);
+        const c = loadLyrics(second);
+        const emit = (word) => ({ lrc: { lyric: '[00:00]' + word } });
+        pending[2].resolve(emit('最终'));
+        await c;
+        pending[0].show(emit('旧预览'));
+        pending[1].resolve(emit('旧来源'));
+        pending[0].resolve(emit('旧曲'));
+        await Promise.all([a, b]);
+        assert(
+          !pending[0].isCurrent() &&
+            !pending[1].isCurrent() &&
+            pending[2].isCurrent() &&
+            lyrics[0].text === '最终' &&
+            !lyricsLoading,
+          '切歌和同一首歌重选来源后忽略迟到的预览和结果',
+        );
+      } finally {
+        ({ queue, current, prefs, api, profile, lyrics, lyricData } = old);
+        lyricRequest++;
+        lyricsLoading = false;
+        redrawLines();
+        persist();
+      }
+    });
+    await group('通知歌词与自定义逐行动画', async () => {
+      const sent = [];
+      const test = createLyricNotices((title, opts) => {
+        const item = {
+          title,
+          ...opts,
+          close() {
+            this.closed = true;
+          },
+        };
+        sent.push(item);
+        return item;
+      });
+      const p = { ...defaults, notifyLyrics: true, notifyContent: 'both', notifyTitle: '{歌名} · {歌词}' };
+      const song = { id: 43, name: '夜曲', ar: [{ name: '自检歌手' }], picUrl: 'cover/43' };
+      const rows = [{ text: 'Echo', translation: '回声' }, { text: '晚风' }];
+      const show = (i = 0, playing = true, front = true) => test.present(p, song, i, rows, playing, front);
+      show();
+      show();
+      assert(
+        sent.length === 1 &&
+          sent[0].silent &&
+          sent[0].icon === 'cover/43' &&
+          sent[0].title === '夜曲 · Echo' &&
+          sent[0].body === '自检歌手\nEcho\n回声\n下一句：晚风',
+        '模拟歌词通知的去重、封面、占位符和静音',
+      );
+      p.notifyForeground = false;
+      show();
+      assert(sent[0].closed && sent.length === 1, '前台禁用后撤回');
+      show(1, true, false);
+      show(1, false, false);
+      assert(sent.length === 2 && sent[1].closed, '后台显示及暂停撤回');
+      p.notifyDismiss = false;
+      p.notifyArtwork = false;
+      p.notifyFallback = true;
+      show(-1, true, false);
+      show(-1, false, false);
+      assert(
+        !sent[2].closed && !sent[2].icon && sent[2].title === '夜曲 · 夜曲',
+        '无歌词使用曲目信息和暂停保留选项',
+      );
+      test.clear();
+      const timing = motion.cascadeTiming(8, 4000, 1100);
+      assert(
+        timing(0, 0).ms === 740 && timing(1, 1).delay === 69 && timing(2, 2).delay === 95,
+        '自定义动效逐行增加延迟',
+      );
+      assert(
+        timing(2, 2).bounce > timing(1, 1).bounce && timing(2, 2).ms < timing(1, 1).ms,
+        '追赶速度和回弹随顺序变化',
+      );
+      assert(
+        motion.cascadeTiming(6, 600, 320)(0, 0).bounce === 0 && !motion.cascadeTiming(6, 500, 259),
+        '短间隔关闭回弹，低于阈值直接定位',
+      );
+    });
     await group('本地', async () => {
       const track = tracks.find((x) => x.local && x.dt === 4000);
       assert(track?.dt === 4000 && track.lyrics, 'WAV metadata & LRC');
@@ -104,6 +384,140 @@
       assert(!queue.length && current === -1, '清空播放队列');
     });
     await save();
+    await group('悬浮歌词双窗口', async () => {
+      const saved = structuredClone(prefs);
+      const snapshots = {};
+      let ready = false,
+        serial = 0,
+        locked;
+      function onReport({ data }) {
+        const info = data?.panelReport;
+        if (!info) return;
+        if (info.ready) ready = true;
+        if (info.read) snapshots[info.read] = info;
+        if ('locked' in info) locked = info.locked;
+      }
+      channel.addEventListener('message', onReport);
+      const send = (probe) => channel.postMessage({ probe, id: serial });
+      const inspect = async () => {
+        const id = ++serial;
+        send('read');
+        await until(() => snapshots[id]);
+        return snapshots[id];
+      };
+      try {
+        web('lyrics');
+        await until(() => ready);
+        broadcast();
+        await wait(200);
+        const first = await inspect();
+        assert(
+          near(first.width, 420) && near(first.height, 96) && first.lyric === '暂无歌词',
+          '实际悬浮窗初始 420 × 96 与无歌词状态',
+        );
+        assert(
+          !first.visible &&
+            first.alpha === '0' &&
+            first.corner === '16px' &&
+            first.align === 'left' &&
+            first.font === '26px',
+          '默认透明背景、左对齐、圆角与字号',
+        );
+        const track = tracks.find((x) => x.local && x.dt === 4000);
+        await playSet([track, track]);
+        await until(() => audio.currentTime > 0.05 && lyrics.length === 3);
+        send('toggle');
+        await until(() => audio.paused);
+        assert(audio.paused, '悬浮窗暂停主播放器');
+        send('toggle');
+        await until(() => !audio.paused);
+        assert(!audio.paused, '悬浮窗恢复主播放器');
+        send('next');
+        await until(() => current === 1 && !audio.paused);
+        send('prev');
+        await until(() => current === 0 && !audio.paused);
+        assert(current === 0, '悬浮窗前后切歌');
+        await toggle(false);
+        seek(0.4);
+        lyrics = parseLyric('[00:00.00]Moonlight on the water\n[00:01.50]微风拂过湖面\n[00:03.00]夜色渐深');
+        lyrics[0].translation = '月光落在水面上';
+        prefs.floatBack = 'dark';
+        redrawLines();
+        await wait(480);
+        let screen = await inspect();
+        assert(
+          screen.lyric === lyrics[0].text &&
+            screen.translation === lyrics[0].translation &&
+            screen.next === lyrics[1].text &&
+            screen.height >= screen.heightNeeded - 1,
+          '主行、译文、下一句同时可见，窗口按内容增高',
+        );
+        send('floating');
+        await wait(350);
+        send('enter');
+        await wait(300);
+        screen = await inspect();
+        layout.floating = screen;
+        assert(
+          screen.visible &&
+            screen.name === track.name &&
+            screen.count === 6 &&
+            screen.clickable &&
+            near(screen.controls.width, 184) &&
+            near(screen.controls.top, 10) &&
+            near(screen.controls.right, 410),
+          '悬停时六个按钮、歌名和点击区域',
+        );
+        send('lock');
+        await until(() => prefs.floatLocked);
+        send('probe-lock');
+        await until(() => locked === true);
+        assert((await inspect()).lock, '主窗口、悬浮窗和 Win32 同步锁定状态');
+        send('floating-controls');
+        await wait(350);
+        send('lock');
+        await until(() => !prefs.floatLocked);
+        send('probe-lock');
+        await until(() => locked === false);
+        send('leave');
+        prefs.floatNext = false;
+        prefs.floatTranslate = false;
+        prefs.floatAlign = 'right';
+        prefs.floatScale = 1.25;
+        prefs.floatBack = 'blurredArtwork';
+        prefs.floatCorner = 24;
+        const original = queue[current];
+        queue[current] = { ...original, al: { picUrl: 'logo.png' } };
+        seek(1.55);
+        await wait(400);
+        screen = await inspect();
+        assert(
+          !screen.lock &&
+            !screen.visible &&
+            !screen.translation &&
+            !screen.next &&
+            screen.lyric === lyrics[1].text,
+          '解锁、隐藏工具栏、独立关闭翻译和下一行',
+        );
+        assert(
+          screen.hasArt && screen.corner === '24px' && screen.align === 'right' && screen.font === '32.5px',
+          '悬浮窗实时应用封面、圆角、对齐、字号',
+        );
+        assert(screen.animation === (motion.reduce.matches ? 0 : 380), '悬浮歌词换行时长与系统减少动画');
+        await persist(true);
+        const stored = (await rpc('init')).state.prefs;
+        assert(
+          stored.floatCorner === 24 && !stored.floatNext && stored.floatAlign === 'right',
+          '保存悬浮歌词偏好',
+        );
+      } finally {
+        send('close');
+        channel.removeEventListener('message', onReport);
+        prefs = saved;
+        clearQueue();
+        applyTheme();
+      }
+    });
     await group('本地无损音频', async () => {
       for (const format of ['AIFF', 'ALAC', 'WV', 'APE', 'FLAC']) {
         const t = tracks.find((s) => s.local && s.format === format && s.name.startsWith('Codec-'));
@@ -747,6 +1161,26 @@
           '译文缩放 65% 和紧凑区水平内边距',
         );
         await shot('duet');
+        const originalDuet = lyrics;
+        lyrics = timedText.parse(source.replace('end="1s" ttm:agent="v1"', 'end="2s" ttm:agent="v1"'));
+        redrawLines();
+        seek(1.55);
+        assert(
+          lineIndex === 0 && $$('.active', box()).length === 2 && !!$('.flipped.active .lit', box()),
+          '重叠对唱同时高亮，主声部保留滚动焦点',
+        );
+        seek(2.25);
+        assert(
+          lineIndex === 0 &&
+            $$('.active', box()).length === 1 &&
+            $('.active', box()).classList.contains('flipped'),
+          '主声部结束后副声部继承原滚动位置',
+        );
+        seek(2.85);
+        assert(lineIndex === 2 && $$('.active', box()).length === 1, '重叠结束后新主句独立获得焦点');
+        lyrics = originalDuet;
+        redrawLines();
+        seek(1.6);
         actions.line('0');
         const taps = box()
           .getAnimations({ subtree: true })
@@ -1175,7 +1609,11 @@
     });
     await group('主页', async () => {
       await go('home');
-      await until(() => $('#block-lists .recommended'));
+      try {
+        await until(() => $('#block-lists .recommended'));
+      } catch {
+        throw Error('推荐歌单未加载 ' + ($('#block-lists')?.textContent || '未返回数据').slice(0, 80));
+      }
       assert(
         $$('.hero[data-a=quick]').length === 6 && $$('#block-lists .recommended').length >= 6,
         '主页在线推荐',
@@ -1357,6 +1795,49 @@
         ],
         ['iTunes', async () => (await sourceCall('itunes', 'catalog.search', { query: 'Beyond' })).items],
         ['qq', async () => providerSearch('qq', 'Beyond')],
+        [
+          'amllLines',
+          async () => {
+            for (const id of [347230, 186016]) {
+              const source = await rpc('lyricsSource', { source: 'amll', id }).catch(() => null);
+              if (!source) continue;
+              if (id === 347230 && !lyricSources.matches(source, { id, title: '海阔天空', artist: 'Beyond' }))
+                continue;
+              const lines = timedText.parse(source);
+              if (lines.length) {
+                report.services.amllTimedLines = lines.filter((l) => l.timed).length;
+                return lines;
+              }
+            }
+            return [];
+          },
+        ],
+        [
+          'qqLyricLines',
+          async () => {
+            const list = await rpc('lyricsSource', { source: 'qqSearch', query: '海阔天空 Beyond' });
+            const match = list.find(
+              (x) =>
+                lyricSources.score(x, {
+                  title: '海阔天空',
+                  artist: 'Beyond',
+                  duration: 324,
+                  album: '乐与怒',
+                }) > 0,
+            );
+            if (!match) return [];
+            const result = await rpc('lyricsSource', { source: 'qqLyrics', ...match, verbatim: true });
+            const lines = parseLyric(result.timed ? lyricSources.qrc(result.lyric) : result.lyric);
+            report.services.qqTimedLines = lines.filter((l) => l.timed).length;
+            const fallback = await rpc('lyricsSource', {
+              source: 'qqLyrics',
+              ...match,
+              verbatim: false,
+            }).catch(() => null);
+            report.services.qqFallbackLines = parseLyric(fallback?.lyric).length;
+            return lines;
+          },
+        ],
       ].map(async ([name, fn]) => {
         try {
           report.services[name] = (await fn())?.length || 0;
@@ -1558,6 +2039,74 @@
         $('[data-pref=style]')?.options.length === 4 && $('[data-pref=pv]')?.options.length === 18,
         '四种歌词布局与 18 种 PV 动效',
       );
+      const saved = structuredClone(prefs);
+      try {
+        const choose = (page) => $('.lyricOptions [data-v="' + page + '"]').click();
+        const setPref = (k, v) => {
+          const el = $('[data-pref="' + k + '"]', preferences);
+          if (el.type === 'checkbox') el.checked = v;
+          else el.value = v;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        await Promise.allSettled(preferences.getAnimations().map((a) => a.finished));
+        layout.lyricSettings = {
+          general: rect('#preferences .settingsScroll > .tabs'),
+          pages: rect('#preferences .lyricOptions > .tabs'),
+        };
+        assert(
+          $$('.settingsScroll > .tabs button', preferences).length === 2 &&
+            $$('.lyricOptions > .tabs button', preferences).length === 5 &&
+            near(layout.lyricSettings.general.width, 180) &&
+            near(layout.lyricSettings.pages.width, 520),
+          '歌词设置按 Mac 的两级分段布局显示',
+        );
+        setPref('melisma', false);
+        setPref('motionPreset', 'custom');
+        assert(
+          $('[data-pref=focusY]') &&
+            $('[data-pref=lineSpace]') &&
+            document.body.classList.contains('customFlow'),
+          '旧版自定义预设显示焦点与排版控制',
+        );
+        choose('animation');
+        setPref('delayPerLine', 28);
+        setPref('lyricHz', 90);
+        assert(
+          prefs.lyricHz === 90 && motion.cascadeTiming(4, 1000, 1100)(1, 1).delay === 76,
+          '自定义动效参数即时生效',
+        );
+        choose('content');
+        setPref('romaRange', 'focused');
+        setPref('translationRange', 'focused');
+        assert(
+          document.body.classList.contains('focusRoma') &&
+            document.body.classList.contains('focusTranslation'),
+          '独立设置翻译和罗马音显示范围',
+        );
+        choose('interaction');
+        setPref('followDelay', 5);
+        assert(prefs.followDelay === 5 && $('[data-pref=followLyrics]'), '浏览与跟随设置');
+        choose('extensions');
+        setPref('floatBack', 'blurredArtwork');
+        $('.segments[data-choice=floatAlign] [data-v=center]').click();
+        assert(
+          !$('.artBlur').hidden &&
+            prefs.floatAlign === 'center' &&
+            $('[data-pref=floatWeight]').options.length === 6,
+          '悬浮歌词分段选择、六种字重和封面模糊选项',
+        );
+        await shot('lyric-options');
+        $('[data-a=resetFloating]').click();
+        assert(
+          prefs.floatAlign === 'left' && prefs.floatBack === 'transparent' && prefs.lyricHz === 90,
+          '仅重置悬浮歌词',
+        );
+      } finally {
+        prefs = saved;
+        applyTheme();
+        redrawLines();
+        if (preferences.open) preferences.close();
+      }
       await go('settings', { tab: 'providers' });
       assert($('[data-a=removeSource]'), '音乐源管理');
       assert(

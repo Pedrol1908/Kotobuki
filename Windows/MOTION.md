@@ -1,4 +1,4 @@
-# Kotobuki 0.7.0 动画核对
+# Kotobuki 0.8.0 动画核对
 
 对照 [MeloX 桌面端 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460/MeloXDesktop)。Windows 用 Web Animations、CSS、WebGL 和 Win32 实现。两端渲染器不同，以下参数和测试无法证明逐帧一致。
 
@@ -7,7 +7,7 @@
 | 展开和收起 | [DesktopPlayerMotion](../MeloXDesktop/Features/Player/DesktopPlayerMotion.swift)、[DesktopRootView](../MeloXDesktop/App/DesktopRootView.swift) | 300 毫秒从底部弹入，退出完成后才移除歌词。中途反向操作从动画当前位置继续。 |
 | 歌词、队列、纯封面 | [DesktopNowPlayingReverseMotion](../MeloXDesktop/Features/Player/DesktopNowPlayingReverseMotion.swift) | 内容从 90% 放大。歌词延迟 70 毫秒，透明度过渡 180 毫秒。队列延迟 100 毫秒淡入 300 毫秒。两页直接切换用 92% 缩放和 440 毫秒过渡。 |
 | 封面 | [DesktopNowPlayingArtwork](../MeloXDesktop/Features/Player/DesktopNowPlayingArtwork.swift) | 默认暂停缩至 74%，缩放 480 毫秒。播放时用 170 毫秒放大至 1.055 倍，再用 420 毫秒回弹。 |
-| 新版歌词 | [Mac 渲染分支](../MeloXDesktop/Features/Player/DesktopPlaybackPositionedLyricsView.swift)、[共享视图](../MeloXShared/LyricsRenderer/MelismaLyricsSurface.swift)、[锁定版本](https://github.com/kmgcc/melismakit/tree/a7d52422dcc91216d06984b52a0448abc34fe9a2) | 以歌词区高度 35% 为中心，默认字号 27。采用 0.55 秒响应、0.75 回弹的弹簧参数，随换行数和副行高度调整。普通换行从 50 毫秒开始错开，焦点后逐行缩短。点击切换用独立的正反向延迟。手动滚动后 4 秒恢复跟随。 |
+| 新版歌词 | [Mac 渲染分支](../MeloXDesktop/Features/Player/DesktopPlaybackPositionedLyricsView.swift)、[共享视图](../MeloXShared/LyricsRenderer/MelismaLyricsSurface.swift)、[锁定版本](https://github.com/kmgcc/melismakit/tree/a7d52422dcc91216d06984b52a0448abc34fe9a2) | 以歌词区高度 35% 为中心，默认字号 27。采用 0.55 秒响应、0.75 回弹的弹簧参数，随换行数和副行高度调整。普通换行从 50 毫秒开始错开，焦点后逐行缩短。点击切换用独立的正反向延迟。手动滚动后默认 3 秒恢复跟随，可以在交互设置中更改。 |
 | 旧版歌词换行 | [运动参数](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsMotionProfile.swift)、[逐行顺序](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsLinePositionPlanner.swift)、[动态弹簧](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsDynamicSpring.swift) | 流动歌词焦点与封面中心等高，侧栏靠上。播放器正反向逐行延迟分别为 50 和 25 毫秒，侧栏为 20 和 10 毫秒。逐字歌词按两行的间隔调整弹簧。滚动可提前 100 毫秒，着色和系统歌词仍跟随音频。 |
 | 长音和间奏 | [长音曲线](../MeloXDesktop/Features/Player/Lyrics/Shared/LyricLongToneEmphasis.swift)、[间奏参数](../MeloXDesktop/Core/Lyrics/AppleMusicInstrumentalBreakMotionProfile.swift) | 按音频时间计算抬升、发光、长音缩放和三点倒计时，长音默认阈值 950 毫秒。间奏提示放在歌词区域下方。 |
 | 背景 | [AppleMusicBackdrop](../MeloXDesktop/Features/Player/Background/AppleMusicBackdrop)、[流动光影](../MeloXDesktop/Features/Player/Background/DesktopFlowingLightMotionField.swift) | EXE 内嵌原始五组 41 × 41 双相网格。GPU 直接插值网格顶点，使用预模糊的 300 像素纹理和三层旋转。光影模式沿用按曲目生成的运动通道，色彩场为 Windows 适配。暂停时冻结时钟。 |
@@ -41,6 +41,14 @@ Start-Process -FilePath $exe -ArgumentList '--self-test --disable-webgl' -Window
 报告中的 `meshDraws` 为采样期间实际调用 WebGL 绘制网格的次数，`rgbDelta` 为前后两次采样 RGB 分量差的绝对值之和。`frames`、`sampleMs`、`medianMs` 和 `p95Ms` 描述隐藏自检窗口在采样期间的 requestAnimationFrame 回调。它们不能代表显示器实际输出的帧率，也未测量 macOS 帧时间。集成检查还会访问公开音乐服务，网络、地区及曲目授权会影响结果。
 
 指定 `-TextPV` 时，报告中的 `textPV.samples` 记录 18 个模板在两个指定时刻的采样哈希与颜色数。测试还验证画布隔离、手势、歌词切换、暂停和基础动效回退。每个模板两次采样不同只能证明画面会变，无法证明与 SwiftUI 输出逐像素吻合。纯 EXE 自检另行检查无组件状态。
+
+## 0.8.0 的换行与悬浮窗
+
+参考 [LyricPlaybackTimeline](../MeloXDesktop/Core/Lyrics/LyricPlaybackTimeline.swift) 识别同时演唱的多行，保持主声部的焦点。关闭「新版流动歌词」并选择「自定义」预设后，可以在「动画」设置逐行延迟、追赶速度、短行直接定位的阈值、焦点颜色提前量，以及移动和缩放回弹。翻译与罗马音的字号、亮度和可见范围可以独立设置。
+
+流动歌词刷新选项为 30、60、90 和 120，默认 60。前三档依据绘制回调时间间隔控制刷新，120 档跟随 WebView2 的动画回调。设备、窗口状态、系统动画设置和渲染负载都会影响实际间隔。
+
+[悬浮歌词](ui/floating.js) 进入和离开控制区时用 160 毫秒调整位置，换行用 380 毫秒淡入并上移。减少动态效果时跳过这些过渡。主窗口发送歌曲和歌词变化，不在两个窗口之间逐帧复制画面。
 
 ## 0.7.0 的歌词和性能检查
 

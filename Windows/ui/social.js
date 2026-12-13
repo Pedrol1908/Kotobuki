@@ -757,7 +757,7 @@ function skySettings() {
     '</details>'
   );
 }
-function lyricSettings() {
+function lyricAppearance() {
   return (
     selectSetting('style', '歌词样式', {
       apple: '流动歌词',
@@ -767,28 +767,14 @@ function lyricSettings() {
     }) +
     toggleSetting('melisma', '新版流动歌词（按 MelismaKit 参数）') +
     slider(
-      prefs.melisma ? 'flowSize' : 'lyricSize',
+      prefs.melisma || prefs.motionPreset === 'custom' ? 'flowSize' : 'lyricSize',
       '流动歌词字号',
-      prefs.melisma ? 20 : 18,
-      prefs.melisma ? 64 : 52,
+      prefs.melisma || prefs.motionPreset === 'custom' ? 20 : 18,
+      prefs.melisma || prefs.motionPreset === 'custom' ? 64 : 52,
     ) +
-    toggleSetting('duet', '合唱分栏') +
+    selectSetting('motionPreset', '动效预设', { appleMusic26: 'Apple Music 26', custom: '自定义' }) +
     toggleSetting('countdown', '前奏与间奏倒计时') +
-    toggleSetting('pseudoTiming', '逐行歌词估算逐字时间') +
-    selectSetting('lift', '逐字抬升', { word: '按词', char: '按字', off: '关闭' }) +
-    toggleSetting('longPressShare', '长按歌词分享') +
-    toggleSetting('tapSeek', '点击歌词定位（全屏动效双击）') +
-    toggleSetting('word', '逐字高亮与长音膨胀') +
-    toggleSetting('glow', '逐字辉光') +
-    toggleSetting('translate', '译文') +
-    toggleSetting('roma', '罗马音') +
-    toggleSetting('systemLyrics', '窗口标题与系统播放信息显示歌词') +
-    toggleSetting('notifyLyrics', 'Windows 歌词通知（需系统支持）') +
-    slider('translationScale', '译文字号比例', 0.4, 1, 0.05) +
-    slider('translationAlpha', '译文不透明度', 0.1, 1, 0.05) +
-    slider('offset', '提前量（毫秒）', -4000, 5000, 50) +
-    toggleSetting('timedOffset', '逐字歌词也应用提前量') +
-    slider('opacity', '桌面歌词底色', 0.1, 1, 0.05) +
+    lyricLayoutOptions() +
     skySettings() +
     '<div class="pvSettings">' +
     pvSettings() +
@@ -845,7 +831,7 @@ async function openSettings(tab = 'general') {
   preferences.innerHTML = `
     ${tabset(settingsTabs, primary, 'settingTab')}
     <div class="settingsScroll">
-    ${primary === 'play' ? tabset({ play: '播放', lyrics: '歌词', eq: '均衡器' }, tab, 'settingTab') : ''}
+    ${primary === 'play' ? tabset({ play: '播放', lyrics: '歌词' }, tab === 'lyrics' ? 'lyrics' : 'play', 'settingTab') : ''}
     <div class="settings">${body}</div></div>
     <div class="settingsActions">
     ${pill('settingTab', '?', 'about')}${pill('restoreDefaults', '恢复默认设置…')}
@@ -862,7 +848,17 @@ actions.closeSettings = () => preferences.close();
 actions.restoreDefaults = async () => {
   if (!confirm('恢复播放、歌词和外观偏好？音乐库、账户、历史和下载将保留。')) return;
   const { intro, source, hidden, home, sync, autoUpdate } = prefs;
-  prefs = { ...structuredClone(defaults), intro, source, hidden, home, sync, autoUpdate };
+  prefs = {
+    ...structuredClone(defaults),
+    intro,
+    source,
+    hidden,
+    home,
+    sync,
+    autoUpdate,
+    lyricCatalog: prefs.lyricCatalog,
+    lyricSelected: prefs.lyricSelected,
+  };
   autoMix.change();
   audio.playbackRate = prefs.speed;
   volume(prefs.volume);
@@ -870,6 +866,7 @@ actions.restoreDefaults = async () => {
   applyTheme();
   renderBar();
   redrawLines();
+  changeLyricSource();
   await refreshSettings();
 };
 preferences.addEventListener('close', () => {
@@ -925,6 +922,9 @@ async function settingsContent(tab) {
       (x) => x.kind === 'audiooutput' && x.deviceId,
     );
     body =
+      '<div class="setting"><span>均衡器</span>' +
+      pill('settingTab', '调整音效', 'eq') +
+      '</div>' +
       slider('speed', '播放速度', 0.5, 2, 0.05) +
       toggleSetting('similar', '队尾自动播放相似歌曲') +
       toggleSetting('awake', '播放时保持屏幕常亮') +
@@ -981,7 +981,7 @@ async function settingsContent(tab) {
       pill('analyzeBeats', '重新分析') +
       pill('settingTab', '返回播放设置', 'play') +
       '</div>';
-  if (tab === 'eq') body = equalizer();
+  if (tab === 'eq') body = equalizer() + pill('settingTab', '返回播放设置', 'play');
   if (tab === 'lyrics') body = lyricSettings();
   if (tab === 'layout') body = layoutSettings();
   if (tab === 'providers')
@@ -1031,7 +1031,21 @@ function settingsChange(e) {
     }
     prefs[pref] =
       el.type === 'checkbox' ? el.checked : typeof defaults[pref] === 'number' ? +el.value : el.value;
-    if (el.type === 'range') el.nextElementSibling.textContent = el.value;
+    if (el.type === 'range') {
+      const out = el.nextElementSibling;
+      out.textContent = out.dataset.unit ? lyricValue(+el.value, out.dataset.unit) : el.value;
+    }
+    if (pref.startsWith('float')) {
+      if (pref === 'floatBack')
+        $('.artBlur', el.closest('.lyricExtension')).hidden = el.value !== 'blurredArtwork';
+      broadcast();
+      return persist();
+    }
+    if (['lyricSource', 'lyricAMLL', 'lyricQQ'].includes(pref)) {
+      changeLyricSource();
+      if (pref === 'lyricSource') renderLyricsPage(el.closest('.lyricOptions'), 'content');
+      return;
+    }
     if (pref === 'mix' && prefs.mix !== 'off') prefs.mixLast = prefs.mix;
     if (pref.startsWith('mix') || ['beat', 'fade', 'quality'].includes(pref)) autoMix.change();
     if (pref === 'style') {
@@ -1059,15 +1073,15 @@ function settingsChange(e) {
         Notification.requestPermission()
           .then((r) => {
             if (r !== 'granted') deny();
+            else lyricNotices.update();
           })
           .catch(deny);
     }
     if (pref === 'sink' && ctx) ctx.setSinkId(el.value).catch(problem);
     applyTheme();
-    if (pref === 'melisma') {
-      if (preferences.open) refreshSettings();
-      else if (dialog.open) actions.style();
-    }
+    if (pref === 'melisma' || pref === 'motionPreset')
+      renderLyricsPage(el.closest('.lyricOptions'), 'appearance');
+    if (pref === 'followLyrics' || pref === 'followDelay') manualUntil = 0;
     if (
       [
         'word',
@@ -1080,6 +1094,16 @@ function settingsChange(e) {
         'duet',
         'melisma',
         'pseudoTiming',
+        'motionPreset',
+        'longMode',
+        'longThreshold',
+        'expansion',
+        'gradientWidth',
+        'gradientReduction',
+        'glowPower',
+        'glowOnlyLong',
+        'romaRange',
+        'translationRange',
       ].includes(pref)
     )
       redrawLines();
@@ -1089,6 +1113,14 @@ function settingsChange(e) {
         'offset',
         'lyricSize',
         'flowSize',
+        'romaScale',
+        'focusScale',
+        'lyricWeight',
+        'lineSpace',
+        'focusY',
+        'followLyrics',
+        'followDelay',
+        'focusLead',
         'translationScale',
         'countdown',
         'timedOffset',

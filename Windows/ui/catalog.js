@@ -44,6 +44,9 @@ function simpleSong(s) {
     source: s.source,
     extra: s.extra,
     provider: s.provider,
+    cloud: s.cloud,
+    cloudId: s.cloudId,
+    isCloudUpload: s.isCloudUpload ?? s._meloxCloudUpload ?? (s.cd == null && s.pc != null),
     trackId: s.trackId,
     program: s.program,
   };
@@ -323,7 +326,18 @@ function heroes() {
       '</div>',
   );
 }
-const recLists = async () => (await api('personalized/playlist', { limit: 30, total: true, n: 1000 })).result;
+async function recLists() {
+  const read = async () => (await api('personalized/playlist', { limit: 30, total: true, n: 1000 })).result;
+  try {
+    const rows = await read();
+    if (rows?.length) return rows;
+  } catch (e) {
+    if (/请先登录|权限|地区/.test(e.message)) throw e;
+  }
+  // Retry only the read shared by the two recommendation shelves.
+  await wait(320);
+  return read();
+}
 const newAlbums = async () =>
   (
     await api('album/new', {

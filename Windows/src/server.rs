@@ -70,6 +70,7 @@ impl App {
                 Ok(json!(true))
             }
             "api" => net.request(arg(&p, "path"), p["data"].clone(), arg(&p, "mode")),
+            "lyricsSource" => crate::lyric_sources::fetch(net, &p),
             "installSource" => {
                 let files = desktop::pick(false)?;
                 if let Some(file) = files.first() {
@@ -300,6 +301,15 @@ impl App {
                 "text/html; charset=utf-8",
             ),
             "style.css" => bytes(include_bytes!("../ui/style.css"), "text/css"),
+            "floating.html" => bytes(
+                include_bytes!("../ui/floating.html"),
+                "text/html; charset=utf-8",
+            ),
+            "floating.css" => bytes(include_bytes!("../ui/floating.css"), "text/css"),
+            "floating.js" => bytes(include_bytes!("../ui/floating.js"), js),
+            "lyric-extras.js" => bytes(include_bytes!("../ui/lyric-extras.js"), js),
+            "lyric-sources.js" => bytes(include_bytes!("../ui/lyric-sources.js"), js),
+            "floating-probe.js" if self.test => bytes(include_bytes!("../tests/floating.js"), js),
             "app.js" => bytes(include_bytes!("../ui/app.js"), js),
             "notices.txt" => bytes(
                 include_bytes!("../licenses/NOTICES.txt"),

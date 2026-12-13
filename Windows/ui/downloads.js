@@ -80,7 +80,26 @@ const downloads = (() => {
   }
   async function run(task) {
     try {
-      const text = await lyricData(task.t).catch(() => ({}));
+      // A slow optional source should not hold one of the three download slots.
+      let ready = {},
+        timer;
+      const active = () => task.state === 'active' && timer !== undefined;
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(ready), 6000);
+      });
+      const text = await Promise.race([
+        lyricData(
+          task.t,
+          (data) => {
+            ready = data;
+          },
+          active,
+        ).catch(() => ready),
+        deadline,
+      ]).finally(() => {
+        clearTimeout(timer);
+        timer = undefined;
+      });
       if (task.state === 'cancelling') return;
       task.request = await rpc('prepareDownload', { id: String(task.t.id) });
       if (task.state === 'cancelling') return;

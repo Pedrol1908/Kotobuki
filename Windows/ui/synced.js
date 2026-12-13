@@ -134,5 +134,43 @@ const timedText = (() => {
         return l;
       });
   }
-  return { parse, duet, time };
+  // Mirror LyricPlaybackTimeline. An overlapping second vocalist keeps the
+  // group's scroll anchor even if the lead finishes first. Cache the active
+  // set until the next start/end so a long score isn't scanned every frame.
+  function voices(lines) {
+    if (!lines.some((l) => l.flipped)) return;
+    const owner = [],
+      latestEnd = [],
+      primary = [],
+      playing = [];
+    const end = (i) => lines[i].at + (lines[i].len || 0);
+    lines.forEach((line, i) => {
+      for (const stack of [primary, playing])
+        while (stack.length && end(stack.at(-1)) <= line.at) stack.pop();
+      owner[i] = line.flipped ? (primary.at(-1) ?? owner[playing.at(-1)] ?? i) : i;
+      if (!line.flipped) primary.push(i);
+      playing.push(i);
+      latestEnd[i] = Math.max(latestEnd[i - 1] ?? -Infinity, end(i));
+    });
+    let previous, from, until, value;
+    return (pos, last) => {
+      if (last < 0) return;
+      if (previous === last && pos >= from && pos < until) return value;
+      previous = last;
+      from = pos;
+      until = lines[last + 1]?.at ?? Infinity;
+      const active = [];
+      let lead;
+      for (let i = last; i >= 0 && latestEnd[i] > pos; i--) {
+        if (end(i) <= pos) continue;
+        if (!lines[i].flipped) lead ??= i;
+        active.push(i);
+        until = Math.min(until, end(i));
+      }
+      if (!active.length) active.push(last);
+      value = { anchor: lead ?? owner[active[0]], active };
+      return value;
+    };
+  }
+  return { parse, duet, time, voices };
 })();

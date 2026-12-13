@@ -65,6 +65,37 @@ const motion = (() => {
     return [spring(1, w * w, 2 * damping, duration), duration * 1000];
   }
 
+  // LyricPlaybackTimeline.focusCascadeTiming and DesktopLyricsScrollView.
+  // All internal times below are in ms. A short gap suppresses overshoot.
+  function cascadeTiming(maxOrder, span, remaining, p = prefs) {
+    const full = Math.max(p.settle * 1000, span > 0 ? Math.min(300, Math.max(50, span * 0.35)) : 300);
+    const available = remaining - Math.max(0, p.focusLead);
+    if (available < p.snap) return null;
+    const duration = Math.min(available, full);
+    const delay = (n) =>
+      n ? p.followingDelay + n * p.delayPerLine + ((n * (n - 1)) / 2) * p.delayIncrease : 0;
+    return (order, chase) => {
+      const i = clamp(order, maxOrder),
+        j = clamp(chase, maxOrder);
+      const fast = j ? Math.max(duration * p.catchRatio - delay(j), Math.min(180, duration * 0.5)) : duration;
+      const bounce =
+        p.movementBounce && duration >= full
+          ? p.bounceAmount * (1 - (1 - (j + 1) / (maxOrder + 1)) * p.bounceGradient)
+          : 0;
+      return { delay: delay(i), ms: duration + (fast - duration) * p.chaseGradient, bounce };
+    };
+  }
+  const bounceCurves = new Map();
+  function bounceCurve(amount) {
+    if (!amount) return smooth;
+    const key = Math.round(amount * 1000);
+    if (!bounceCurves.has(key)) {
+      const damping = 1 - Math.min(0.8, key / 1000);
+      bounceCurves.set(key, spring(1, 100, 20 * damping, 0.95));
+    }
+    return bounceCurves.get(key);
+  }
+
   function animate(el, key, frames, ms, easing = smooth, delay = 0, done) {
     if (!slots.has(el)) slots.set(el, new Map());
     const map = slots.get(el);
@@ -178,10 +209,12 @@ const motion = (() => {
     const compact = !!box.closest('#panel,#miniPanel');
     const apple = prefs.style === 'apple';
     const flow = apple && prefs.melisma;
+    const custom = apple && !flow && prefs.motionPreset === 'custom';
     const height = box.clientHeight,
       top = box.scrollTop;
     let anchor = (height - row.offsetHeight) / 2;
     if (flow) anchor = height * 0.35 - row.offsetHeight / 2;
+    else if (custom) anchor = height * prefs.focusY - row.offsetHeight / 2;
     else if (apple && compact) anchor = Math.min(69.734375, height * 0.24);
     else if (apple && innerWidth > 710) {
       const center = parseFloat($('#immersive').style.getPropertyValue('--cover-center'));
@@ -204,6 +237,19 @@ const motion = (() => {
     }
     const old = lyrics[previous],
       next = lyrics[index];
+    const firstChase = Math.max(0, index - 1);
+    const timing =
+      custom &&
+      cascadeTiming(
+        Math.min(12, lyrics.length - 1 - firstChase),
+        lyrics[index + 1] ? lyrics[index + 1].at - (next?.at || 0) : next?.len,
+        !force && lyrics[index + 1] ? lyrics[index + 1].at - lyricPosition() : Infinity,
+      );
+    if (custom && !timing) {
+      for (const a of box.getAnimations({ subtree: true })) if (a.id === 'cascade') a.cancel();
+      box.scrollTop = dest;
+      return;
+    }
     const [curve, duration] = flow
       ? flowCurve(row)
       : force
@@ -245,18 +291,21 @@ const motion = (() => {
           }
         }
       }
-      rows.push([line, y, delay]);
+      if (timing) {
+        const t = timing(delta < 0 ? last - i : i - index, delta < 0 ? last - i : i - firstChase);
+        rows.push([line, y, t.delay, t.ms, bounceCurve(t.bounce)]);
+      } else rows.push([line, y, delay, duration, curve]);
     }
     box.scrollTop = dest;
     const shift = far ? Math.sign(delta) * height * 0.33 : box.scrollTop - top;
-    for (const [line, y, delay] of rows) {
+    for (const [line, y, delay, ms, easing] of rows) {
       animate(
         line,
         'cascade',
         [{ translate: '0px ' + (shift + y) + 'px' }, { translate: '0px 0px' }],
-        duration,
-        curve,
-        force && reason !== 'tap' ? Math.min(85, delay) : delay,
+        ms,
+        easing,
+        !custom && force && reason !== 'tap' ? Math.min(85, delay) : delay,
       );
     }
   }
@@ -271,7 +320,9 @@ const motion = (() => {
       el,
       at: +el.dataset.at,
       len: Math.max(1, +el.dataset.len),
-      long: +el.dataset.len >= 950 && !!el.textContent.trim(),
+      long: +el.dataset.tone >= prefs.longThreshold && !!el.textContent.trim(),
+      tone: +el.dataset.tone,
+      toneAt: +el.dataset.toneAt,
       progress: -1,
     })));
     for (const w of state) {
@@ -279,12 +330,15 @@ const motion = (() => {
       if (w.long && (reset || w.emphasis || (t > 0 && t < 1))) {
         // LyricLongToneEmphasis uses a symmetric quintic envelope. A seek,
         // pause or speed change never leaves a wall-clock tween running.
-        const x = clamp((pos - w.at) / Math.max(1000, w.len));
+        const x = clamp((pos - w.toneAt) / Math.max(1, w.tone));
         const envelope = smoother(1 - Math.abs(2 * x - 1));
-        const amount = smoother((w.len - 950) / (2800 - 950));
+        const amount = smoother(clamp((w.tone - prefs.longThreshold) / (2800 - prefs.longThreshold)));
         if (envelope !== w.emphasis) {
-          w.el.style.setProperty('--expansion', 1 + 0.14 * envelope * (0.7 + 0.3 * amount));
-          w.el.style.setProperty('--glow-size', 5 + 7 * envelope * (0.32 + 0.38 * amount) + 'px');
+          w.el.style.setProperty('--expansion', 1 + prefs.expansion * envelope * (0.7 + 0.3 * amount));
+          w.el.style.setProperty(
+            '--glow-size',
+            prefs.glowPower * (5 + 7 * envelope * (0.32 + 0.38 * amount)) + 'px',
+          );
           w.emphasis = envelope;
         }
       }
@@ -321,5 +375,16 @@ const motion = (() => {
       dot.style.scale = reduce.matches ? 1 : scale;
     }
   }
-  return { animate, layer, leavePage, enterPage, focus, words, interlude, reduce };
+  return {
+    animate,
+    layer,
+    leavePage,
+    enterPage,
+    focus,
+    words,
+    interlude,
+    reduce,
+    cascadeTiming,
+    bounceCurve,
+  };
 })();

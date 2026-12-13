@@ -1,3 +1,4 @@
+mod floating;
 use crate::net::{self, Net};
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -22,8 +23,7 @@ use windows::{
     },
 };
 
-// Each window has its own GUI thread. Only the main and hidden layout-test
-// windows extend WebView2 into the title bar. Login stays native.
+// Each window has its own GUI thread. Login keeps the native title bar.
 thread_local! {static CUSTOM_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }}
 thread_local! {static MINI_ACTIVE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)}}
 thread_local! {static CONTROLLER:RefCell<Option<ICoreWebView2Controller>>=const{RefCell::new(None)}}
@@ -172,6 +172,11 @@ unsafe fn resize(hwnd: HWND) {
     })
 }
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if floating::active() {
+        if let Some(result) = floating::handle(hwnd, msg, w) {
+            return result;
+        }
+    }
     match msg {
         WM_GETMINMAXINFO
             if CUSTOM_FRAME.get() && !MINI_ACTIVE.get() && MINI.with_borrow(Option::is_none) =>
@@ -179,9 +184,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             // Keep manual resizes usable on desktops smaller than the Mac baseline.
             let dpi = GetDpiForWindow(hwnd) as f64 / 96.;
             let limits = &mut *(l.0 as *mut MINMAXINFO);
+            let (min_w, min_h) = if floating::active() {
+                floating::minimum()
+            } else {
+                (380, 540)
+            };
             limits.ptMinTrackSize = POINT {
-                x: (380. * dpi).round() as i32,
-                y: (540. * dpi).round() as i32,
+                x: (min_w as f64 * dpi).round() as i32,
+                y: (min_h as f64 * dpi).round() as i32,
             };
             LRESULT(0)
         }
@@ -388,6 +398,7 @@ pub enum Kind {
     Main,
     Login,
     Lyrics,
+    TestLyrics,
     Test,
 }
 pub fn show_error(msg: &str) {
@@ -416,12 +427,20 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             ..Default::default()
         };
         RegisterClassW(&wc);
-        CUSTOM_FRAME.set(matches!(kind, Kind::Main | Kind::Test));
-        let lyric = kind == Kind::Lyrics;
+        CUSTOM_FRAME.set(kind != Kind::Login);
+        let lyric = matches!(kind, Kind::Lyrics | Kind::TestLyrics);
+        let _panel = if lyric {
+            let Some(panel) = floating::Panel::acquire() else {
+                return Ok(());
+            };
+            Some(panel)
+        } else {
+            None
+        };
         let scale = GetDpiForSystem() as f32 / 96.;
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         let (width, height) = if lyric {
-            (670., 168.)
+            (420., 96.)
         } else if kind == Kind::Login {
             (960., 700.)
         } else {
@@ -435,23 +454,23 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
         };
         let hwnd = CreateWindowExW(
             if lyric {
-                WS_EX_TOPMOST
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
             } else {
                 WINDOW_EX_STYLE::default()
             },
             class,
             match kind {
                 Kind::Login => w!("网易云音乐 · 官方登录"),
-                Kind::Lyrics => w!("Kotobuki · 桌面歌词"),
+                Kind::Lyrics | Kind::TestLyrics => w!("Kotobuki · 悬浮歌词"),
                 _ => w!("Kotobuki  ·  MeloX"),
             },
-            WS_OVERLAPPEDWINDOW,
-            (sw - width) / 2,
             if lyric {
-                sh - height - 110
+                WS_POPUP | WS_THICKFRAME
             } else {
-                (sh - height) / 2 - 15
+                WS_OVERLAPPEDWINDOW
             },
+            (sw - width) / 2,
+            (sh - height) / 2 - if lyric { 0 } else { 15 },
             width,
             height,
             None,
@@ -460,11 +479,17 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             None,
         )?;
         let ctrl = controller(environment(&dir)?, hwnd)?;
+        if lyric {
+            floating::setup(hwnd, &ctrl, &dir, kind == Kind::TestLyrics)?;
+        }
         CONTROLLER.with(|c| *c.borrow_mut() = Some(ctrl.clone()));
         resize(hwnd);
         ctrl.SetIsVisible(true)?;
         let view = ctrl.CoreWebView2()?;
         let settings = view.Settings()?;
+        if lyric {
+            settings.SetIsZoomControlEnabled(false)?;
+        }
         if CUSTOM_FRAME.get() {
             if let Ok(extended) = settings.cast::<ICoreWebView2Settings9>() {
                 let _ = extended.SetIsNonClientRegionSupportEnabled(true);
@@ -529,7 +554,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                         }
                         "move-window" | "edge-n" | "edge-s" | "edge-e" | "edge-w" | "edge-nw"
                         | "edge-ne" | "edge-sw" | "edge-se"
-                            if kind == Kind::Main =>
+                            if kind == Kind::Main || (lyric && !floating::locked()) =>
                         {
                             let hit = match cmd.as_str() {
                                 "edge-n" => HTTOP,
@@ -632,14 +657,15 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                             )?;
                         }
                         "home" | "player" | "results" | "library" | "queue" | "playlist"
-                        | "artists-local" | "local-table" | "smart-list" | "melisma" | "duet"
-                        | "inspector" | "account" | "narrow" | "wide" | "miniature"
-                        | "playing-home" | "onboarding" | "settings" | "light" | "large-player"
-                        | "beatnet" | "podcasts" | "episode" | "discovery" | "mini-art"
-                        | "mini-queue" | "mini-lyrics" | "pv-blue" | "pv-pixel" | "pv-crayon"
-                        | "eva" | "excerpt" | "downloads" | "messages" | "contacts"
-                        | "together" | "room" | "eva-latin" | "skyline"
-                            if kind == Kind::Test =>
+                        | "floating" | "floating-controls" | "lyric-options" | "artists-local"
+                        | "local-table" | "smart-list" | "melisma" | "duet" | "inspector"
+                        | "account" | "narrow" | "wide" | "miniature" | "playing-home"
+                        | "onboarding" | "settings" | "light" | "large-player" | "beatnet"
+                        | "podcasts" | "episode" | "discovery" | "mini-art" | "mini-queue"
+                        | "mini-lyrics" | "pv-blue" | "pv-pixel" | "pv-crayon" | "eva"
+                        | "excerpt" | "downloads" | "messages" | "contacts" | "together"
+                        | "room" | "eva-latin" | "skyline"
+                            if matches!(kind, Kind::Test | Kind::TestLyrics) =>
                         {
                             if let Some(sender) = sender {
                                 let stream = SHCreateStreamOnFileEx(
@@ -656,9 +682,35 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                                 )?;
                             }
                         }
-                        "login" | "lyrics" if kind == Kind::Main => {
+                        "show-main" if kind == Kind::Main => {
+                            if IsIconic(hwnd).as_bool() {
+                                let _ = ShowWindow(hwnd, SW_RESTORE);
+                            }
+                            let _ = SetForegroundWindow(hwnd);
+                        }
+                        "lock" | "unlock" if lyric => floating::configure(hwnd, &cmd),
+                        "panel-ready" if kind == Kind::Lyrics => {
+                            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        }
+                        text if lyric && text.starts_with("height:") => {
+                            floating::configure(hwnd, text)
+                        }
+                        "probe-lock" if kind == Kind::TestLyrics => {
+                            if let Some(sender) = sender {
+                                let status = format!("locked:{}", floating::locked());
+                                sender.PostWebMessageAsString(&HSTRING::from(status))?;
+                            }
+                        }
+                        "login" | "lyrics" | "lyrics-restore"
+                            if kind == Kind::Main || (kind == Kind::Test && cmd == "lyrics") =>
+                        {
+                            if cmd == "lyrics-restore" && !floating::restore_visible(&folder) {
+                                return Ok(());
+                            }
                             let which = if cmd == "login" {
                                 Kind::Login
+                            } else if kind == Kind::Test {
+                                Kind::TestLyrics
                             } else {
                                 Kind::Lyrics
                             };
@@ -667,7 +719,11 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                             let origin = base.clone();
                             std::thread::spawn(move || {
                                 if let Err(e) = run(path, origin, n, which) {
-                                    show_error(&format!("{e:#}"))
+                                    if which == Kind::TestLyrics {
+                                        eprintln!("{e:#}");
+                                    } else {
+                                        show_error(&format!("{e:#}"))
+                                    }
                                 }
                             });
                         }
@@ -805,12 +861,13 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             )?;
             let suffix = match kind {
                 Kind::Test => "?test",
-                Kind::Lyrics => "?overlay",
+                Kind::Lyrics => "floating.html",
+                Kind::TestLyrics => "floating.html?test",
                 _ => "",
             };
             view.Navigate(&HSTRING::from(format!("{url}{suffix}")))?;
         }
-        if kind != Kind::Test {
+        if matches!(kind, Kind::Main | Kind::Login) {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }
         let start = Instant::now();
@@ -853,7 +910,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                         })),
                     )?;
                 }
-                if kind == Kind::Test && start.elapsed() > Duration::from_secs(150) {
+                if kind == Kind::Test && start.elapsed() > Duration::from_secs(225) {
                     let _ = DestroyWindow(hwnd);
                 }
             }

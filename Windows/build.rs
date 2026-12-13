@@ -5,6 +5,50 @@ use std::{
     process::Command,
 };
 
+// Reuse the pinned desktop QRC tables, including the two non-standard S-box entries.
+fn qrc_tables(out: &Path) {
+    let path = "../MeloXDesktop/Core/Lyrics/QQMusicModifiedDES.swift";
+    println!("cargo:rerun-if-changed={path}");
+    let source = fs::read_to_string(path).unwrap();
+    let mut generated = String::new();
+    for (name, symbol, expected) in [
+        ("rotations", "ROTATIONS", 16),
+        ("initialPermutation", "IP", 64),
+        ("finalPermutation", "FP", 64),
+        ("keyPermutation", "PC1", 56),
+        ("keyCompression", "PC2", 48),
+        ("expansion", "EXPANSION", 48),
+        ("functionPermutation", "P", 32),
+        ("sBoxes", "S_BOXES", 512),
+    ] {
+        let pattern = format!("private static let {name} = [");
+        let section = source
+            .split_once(&pattern)
+            .expect("Missing upstream QRC table")
+            .1;
+        let mut depth = 1;
+        let end = section
+            .find(|c| {
+                match c {
+                    '[' => depth += 1,
+                    ']' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+            .expect("Incomplete QRC table");
+        let text = &section[..end];
+        let table: Vec<u8> = text
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|v| !v.is_empty())
+            .map(|v| v.parse().unwrap())
+            .collect();
+        assert_eq!(table.len(), expected, "Upstream QRC table changed: {name}");
+        generated.push_str(&format!("const {symbol}:[u8;{expected}]={table:?};\n"));
+    }
+    fs::write(out.join("qrc_tables.rs"), generated).unwrap();
+}
+
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let home = PathBuf::from(env::var_os("CARGO_HOME").unwrap_or_else(|| {
@@ -28,6 +72,7 @@ fn main() {
     fs::copy(loader, out.join("loader.dll")).unwrap();
     println!("cargo:rerun-if-env-changed=WEBVIEW2_LOADER");
     println!("cargo:rerun-if-changed=build.rs");
+    qrc_tables(&out);
     // Adapt the Emscripten named-function wrapper without enabling runtime eval.
     let fp = "../MeloXDesktop/Resources/AudioFingerprint/afp.js";
     println!("cargo:rerun-if-changed={fp}");
@@ -81,6 +126,7 @@ fn main() {
         "../MeloXDesktop/Core/Networking",
         "../MeloXShared/Playlists",
         "../MeloXShared/Playback",
+        "../MeloXShared/Lyrics",
     ] {
         println!("cargo:rerun-if-changed={dir}");
         for item in fs::read_dir(dir).unwrap().flatten() {

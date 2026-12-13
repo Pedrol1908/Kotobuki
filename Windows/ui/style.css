@@ -2147,8 +2147,8 @@ body[data-style='apple'] .lines:not(.reading) .line:not(.active):hover {
 .active.line i {
   background: linear-gradient(
     90deg,
-    currentColor calc(130% * var(--progress, 0) - 30%),
-    color-mix(in srgb, currentColor 50%, transparent) calc(130% * var(--progress, 0))
+    currentColor calc((100% + var(--feather)) * var(--progress, 0) - var(--feather)),
+    color-mix(in srgb, currentColor 50%, transparent) calc((100% + var(--feather)) * var(--progress, 0))
   );
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -2160,8 +2160,9 @@ body:not([data-lift='off']) .line.active .lit {
   scale: var(--expansion, 1);
   transition-property: transform;
 }
-.glow .active .lit {
-  filter: drop-shadow(0 0 var(--glow-size, 5px) currentColor);
+.glow:not(.onlyLong) .active .lit,
+.glow.onlyLong .active .lit.long {
+  filter: drop-shadow(0 0 var(--glow-size, calc(5px * var(--glow-power))) currentColor);
 }
 #panel .line.active .lit {
   --lift: -2px;
@@ -2231,6 +2232,47 @@ body:not([data-lift='off']) .line.active .lit {
 .lines.plain::before,
 .lines.plain::after {
   height: 35px;
+}
+.line small.roma {
+  font-size: var(--roman-size);
+  opacity: var(--roman-alpha);
+}
+.line small.translation {
+  font-size: var(--translation-size);
+  opacity: var(--translation-alpha);
+}
+.focusRoma .lines .line:not(.active) small.roma,
+.focusTranslation .lines .line:not(.active) small.translation {
+  display: none;
+}
+.customFlow #fullLines .lines::before {
+  height: 100%;
+}
+.customFlow :is(#panel, #miniPanel, #fullLines) .lines .line {
+  font-weight: var(--lyric-weight);
+  font-size: var(--flow-size);
+  padding-block: var(--custom-gap);
+  transition:
+    opacity 0.25s,
+    filter 0.12s,
+    transform var(--focus-duration) var(--focus-curve);
+}
+.customFlow :is(#panel, #miniPanel, #fullLines) .lines .line.active {
+  transform: scale(var(--focus-scale));
+  width: calc(100% / var(--focus-scale));
+}
+.customFlow :is(#panel, #miniPanel, #fullLines) .lines:not(.reading) .line:not(.active) {
+  transform: none;
+  opacity: var(--line-dim);
+}
+.customBlur:is(.playing, :not(.melisma)) #fullLines .lines:not(.plain, .reading) .line:not(.active) {
+  filter: blur(var(--base-blur));
+}
+.customBlur:is(.playing, :not(.melisma))
+  #fullLines
+  .lines:not(.plain, .reading)
+  .line:not(.active):not(:has(+ .active)):not(.active + .line) {
+  filter: blur(var(--far-blur));
 }
 .lines.plain .line {
   filter: none !important;
@@ -2685,24 +2727,62 @@ body[data-style='pv'] .line.active > span {
   display: inline-block;
   transform: scale(calc(0.82 + 0.18 * var(--power, 1)));
 }
-body.overlay {
-  background: rgba(20, 20, 25, var(--opacity, 0.86));
-  color: white;
+.setting .segments {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 6px 14px;
+  background: var(--hover);
+  padding: 2px;
+  border-radius: 8px;
 }
-#floating {
-  text-align: center;
-  font-size: clamp(16px, 4.3vw, 31px);
+.segments button {
+  padding: 3px 14px;
+  border-radius: 6px;
 }
-#floating small {
+.segments [aria-pressed='true'] {
+  background: var(--surface);
+  box-shadow: 0 1px 3px #0002;
+}
+.setting input[data-pref^='notify'][type='text'] {
+  max-width: 56%;
+  padding: 5px 10px;
+  background: var(--surface);
+  border-radius: 6px;
+}
+.setting output[data-unit] {
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+}
+.lyricExtension h3 {
+  font-size: 14px;
+  margin: 18px 0 4px;
+}
+.lyricExtension small {
+  color: var(--muted);
+}
+.customLyricsEditor {
+  width: min(460px, 100%);
+  margin: 10px auto;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: var(--surface);
+  border-radius: 14px;
+}
+.customLyricsEditor :is(input, textarea) {
+  width: 100%;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--hover);
+  resize: vertical;
+}
+.customLyricsEditor small,
+.lyricSources small {
+  color: var(--muted);
   display: block;
-  margin-top: 3px;
-  color: #fffa;
-  font-size: 0.62em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.customLyricsEditor .row {
+  justify-content: flex-end;
 }
 /* Collection header and rows mirror DesktopCollectionHeader. */
 #page[data-view='detail'] {
@@ -3123,6 +3203,33 @@ body.overlay {
 }
 .settingsScroll .tabs:first-child {
   margin-top: 0 !important;
+}
+#preferences .settingsScroll > .tabs,
+.lyricOptions > .tabs {
+  width: min(100%, 180px);
+  background: var(--hover);
+  border-radius: 8px;
+  padding: 2px;
+  margin: 12px auto 6px;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+#preferences .lyricOptions > .tabs,
+.lyricOptions > .tabs {
+  width: min(100%, 520px);
+  margin: 12px auto 6px;
+}
+#preferences .settingsScroll > .tabs button,
+.lyricOptions > .tabs button {
+  flex: 1;
+  padding: 3px 2px;
+  font-size: 13px;
+  min-width: 0;
+}
+.lyricOptions > .tabs .chosen {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 4px #0002;
 }
 #preferences .settings,
 .introForm .settings {
