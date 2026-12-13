@@ -1,0 +1,914 @@
+'use strict';
+const views = {},
+  providers = {},
+  sources = { netease: '网易云音乐', qq: 'QQ 音乐', itunes: 'iTunes 试听' },
+  types = { 1: '歌曲', 10: '专辑', 100: '歌手', 1000: '歌单', 1009: '播客', 2000: '播客节目' };
+const homeLabels = {
+  daily: '专属精选推荐',
+  lists: '推荐歌单',
+  new: '新歌速递',
+  albums: '新碟上架',
+  podcasts: '精选播客',
+  chart: '排行榜',
+  saved: '我的歌单',
+  hot: '热门歌手',
+};
+let cardsData = new Map(),
+  serial = 0,
+  groupData = [],
+  detailData = null;
+const ref = (data) => {
+  let id = String(++serial);
+  cardsData.set(id, data);
+  if (cardsData.size > 18000) cardsData.delete(cardsData.keys().next().value);
+  return id;
+};
+const subset = (a, i = 6) => (a || []).filter(Boolean).slice(0, i);
+function simpleSong(s) {
+  let a = album(s);
+  return {
+    id: s.id,
+    name: s.name || s.songName || s.title,
+    ar: people(s).map((x) => ({ id: x.id, name: x.name || x })),
+    al: { id: a.id, name: a.name || a.title, picUrl: cover(s) },
+    dt: s.dt || s.duration,
+    fee: s.fee,
+    mark: s.mark,
+    source: s.source,
+    extra: s.extra,
+    provider: s.provider,
+    trackId: s.trackId,
+    program: s.program,
+  };
+}
+function program(p) {
+  return {
+    ...simpleSong(p.mainSong || p),
+    name: p.name,
+    program: p.id,
+    ar: [{ name: p.radio?.name || p.dj?.nickname || '播客' }],
+    al: { picUrl: p.coverUrl || p.radio?.picUrl, name: p.radio?.name },
+    dt: p.duration || p.mainSong?.duration,
+  };
+}
+async function details(ids, known = []) {
+  let byId = new Map(known.map((x) => [String(x.id), x])),
+    missing = ids.filter((id) => !byId.has(String(id)));
+  for (let i = 0; i < missing.length; i += 300) {
+    let r = await api(
+      'v3/song/detail',
+      { c: JSON.stringify(missing.slice(i, i + 300).map((id) => ({ id }))) },
+      'w+',
+    );
+    for (let s of r.songs || []) byId.set(String(s.id), s);
+  }
+  return ids
+    .map((id) => byId.get(String(id)))
+    .filter(Boolean)
+    .map(simpleSong);
+}
+const installed = new Map();
+function registerSource(v) {
+  installed.set(v.key, v.manifest);
+  sources[v.key] = v.manifest.name;
+}
+function isolatedCall(key, method, args) {
+  return new Promise((res, rej) => {
+    const worker = new Worker('custom/' + key);
+    const timer = setTimeout(() => {
+      worker.terminate();
+      rej(Error('音源响应超时'));
+    }, 7000);
+    worker.onmessage = ({ data }) => {
+      clearTimeout(timer);
+      worker.terminate();
+      try {
+        if (data.error) throw Error(data.error);
+        res(JSON.parse(data.value));
+      } catch (e) {
+        rej(e);
+      }
+    };
+    worker.onerror = (e) => {
+      clearTimeout(timer);
+      worker.terminate();
+      rej(Error(e.message || '音源运行失败'));
+    };
+    worker.postMessage({ method, args });
+  });
+}
+async function sourceCall(key, method, args) {
+  const external = installed.get(key);
+  if (!external && !['itunes', 'qq'].includes(key)) throw Error('请重新安装该音乐源');
+  if (!external && !providers[key]) {
+    await loadScript(`${key}.js`);
+    providers[key] = globalThis.sourcePlugin;
+  }
+  let plugin = providers[key],
+    ctx = {
+      apiVersion: external?.apiVersion || (key === 'qq' ? 2 : 1),
+      storage: {},
+      config: {},
+      readOnlyStorage: true,
+    };
+  let fn = method,
+    params = [args];
+  for (let i = 0; i < 16; ++i) {
+    ctx.secureRandomBase64 = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(256))));
+    const out = external ? await isolatedCall(key, fn, [...params, ctx]) : plugin[fn](...params, ctx);
+    if (out.error || out.result?.error) throw Error(`${sources[key]} · ${out.error || out.result.error}`);
+    if (!out.request) return out.result || out;
+    const resp = await rpc('provider', { id: key, request: out.request });
+    fn = 'onResponse';
+    params = [method, resp, out.state ?? null];
+  }
+  throw Error('音源请求次数过多');
+}
+async function providerSearch(key, q, offset = 0) {
+  try {
+    const r = await sourceCall(key, 'catalog.search', { query: q, type: 'track', limit: 50, offset });
+    return (r.items || []).map((x) => x.track || x);
+  } catch (e) {
+    if (key !== 'qq' || !e.message.includes('UNAVAILABLE')) throw e;
+    const d = await sourceCall(key, 'feature.invoke', {
+      feature: 'discovery',
+      action: 'searchSuggestions',
+      parameters: { query: q },
+    });
+    const found = uniq((d.items || []).filter((x) => x.type === 'track' && x.id && x.name)).slice(0, 20);
+    if (!found.length) throw e;
+    return Promise.all(
+      found.map((item) =>
+        sourceCall(key, 'catalog.track', { trackId: item.id }).catch(() => ({
+          trackId: item.id,
+          title: item.name,
+        })),
+      ),
+    );
+  }
+}
+function externalSong(t, key) {
+  return {
+    id: `${key}:${String(t.trackId)}`,
+    name: String(t.title || ''),
+    ar: (t.artists || []).map((x) => ({ name: x.name || x })),
+    al: { name: String(t.album?.title || t.album || ''), picUrl: t.artworkUrl },
+    dt: Number(t.durationMs) || 0,
+    trackId: t.trackId,
+    provider: key,
+  };
+}
+function card(t, kind) {
+  let title = t.name || t.title || t.nickname,
+    sub = t.copywriter || t.creator?.nickname || artist(t) || t.updateFrequency || '';
+  let key = ref({ kind, t });
+  return `<button class="card ${kind === 'artist' ? 'round' : ''}" data-a="card" data-v="${key}" title="${esc(title)}">${img(cover(t))}<b>${esc(title)}</b><small>${esc(sub)}</small></button>`;
+}
+function cards(arr, kind, strip = false) {
+  return arr?.length
+    ? `<div class="cards ${strip ? 'strip' : ''}">${arr.map((x) => card(x, kind)).join('')}</div>`
+    : empty();
+}
+function markPlaying() {
+  $$('.song').forEach((x) => x.classList.toggle('current', x.dataset.id === String(nowTrack()?.id)));
+  $$('[data-a="like"]').forEach((b) => b.classList.toggle('on', liked.has(+b.dataset.v)));
+}
+function songRow(t, i) {
+  const selectedRow = selected.has(i);
+  return `<div class="song ${selectedRow ? 'selected' : ''}" data-a="playAt" data-v="${i}" data-id="${esc(t.id)}" tabindex="0">
+ <button data-a="select" data-v="${i}" class="index" title="选择歌曲">${selectedRow ? icon('check') : i + 1}</button>
+ ${img(cover(t), 100)}<div class="title"><b>${esc(t.name)}${t.mark & 1048576 ? ' 🅴' : ''}</b><small>${esc(artist(t) || '未知歌手')}${t.fee === 1 ? ' · VIP' : ''}${t.download ? ' · 已下载' : ''}</small></div>
+ <span class="album">${esc(album(t).name)}</span>${typeof t.id === 'number' && !t.program ? btn('like', 'heart', '喜欢', t.id) : '<span></span>'}<time>${fmt(dur(t))}</time>${btn('songMenu', 'more', '更多操作', i)}</div>`;
+}
+function songTools() {
+  return `<div class="row actions">${pill('playAll', '播放全部', '', 'play', 'primary')}${pill('shuffleAll', '随机播放', '', 'shuffle')}${pill('append', '加入队列', '', 'plus')}${playingList.some((t) => typeof t.id === 'number') ? pill('bulk', '下载', '', 'download') : ''}${pill('selectAll', '多选')}<small id="selection">${playingList.length} 首</small></div>`;
+}
+function songs(list, token = pageToken, tools = true) {
+  if (token !== pageToken) return '';
+  playingList = list.filter((x) => x?.id);
+  return playingList.length
+    ? (tools ? songTools() : '') + `<div class="songList">${playingList.map(songRow).join('')}</div>`
+    : empty('暂时没有歌曲');
+}
+function selectedSongs() {
+  return selected.size ? playingList.filter((_, i) => selected.has(i)) : playingList;
+}
+function updateSelected() {
+  $$('.song').forEach((el, i) => {
+    let yes = selected.has(i);
+    el.classList.toggle('selected', yes);
+    $('.index', el).innerHTML = yes ? icon('check') : i + 1;
+  });
+  if ($('#selection'))
+    $('#selection').textContent = selected.size ? `已选 ${selected.size} 首` : `${playingList.length} 首`;
+}
+function tabset(map, active, action) {
+  return `<div class="tabs">${Object.entries(map)
+    .map(([k, t]) => pill(action, t, k, '', String(k) === String(active) ? 'chosen' : ''))
+    .join('')}</div>`;
+}
+function heroes(pic) {
+  const h = (key, cls, title, small, desc, i) =>
+    `<button class="hero ${cls}" data-a="nav" data-v="${key}">${cls === 'fm' && pic ? img(pic, 640) : ''}<span class="monogram">♫ &nbsp;MeloX</span>${icon(i)}<div><small>${small}</small><strong>${title}</strong><b>${desc}</b></div></button>`;
+  return `<div class="heroes">${h('daily', 'daily', '每日推荐', '每日更新', '每天为你更新', 'calendar')}${h('heart', 'love', '心动模式', '专属心情好歌', '喜欢与惊喜交替', 'heart')}${h('fm', 'fm', '私人漫游', '探索新鲜好音乐', '漫游到新的好音乐', 'wave')}</div>`;
+}
+const recLists = async () =>
+  (await api('personalized/playlist', { limit: 30, total: true, n: 1000 })).result;
+const newAlbums = async () =>
+  (
+    await api('album/new', {
+      limit: 48,
+      offset: 0,
+      total: true,
+      area: { 7: 'ZH', 96: 'EA', 8: 'KR', 16: 'JP' }[prefs.area] || 'ALL',
+    })
+  ).albums;
+async function topArtists() {
+  const d = await api('toplist/artist', { type: 1, offset: 0, limit: 100 }).catch(() => null);
+  if (d?.list?.artists?.length) return d.list.artists;
+  const fallback = await api(
+    'artist/list',
+    { cat: 1001, initial: -1, offset: 0, limit: 100, total: true },
+    'w+',
+  );
+  return fallback.artists;
+}
+const charts = async () => (await api('toplist')).list;
+const newSongs = async () =>
+  (await api('v1/discovery/new/songs', { areaId: prefs.area, total: true }, 'w+')).data;
+const podcastList = async () => (await api('djradio/recommend/v1', {}, 'w+')).djRadios;
+const homeRequests = {
+  lists: [recLists, 'playlist', 'discover'],
+  new: [newSongs, 'song', 'news'],
+  albums: [newAlbums, 'album', 'newAlbums'],
+  podcasts: [podcastList, 'podcast', 'podcasts'],
+  chart: [charts, 'playlist', 'charts'],
+  saved: [async () => accountLists, 'playlist', 'playlists'],
+  hot: [topArtists, 'artist', 'topArtists'],
+};
+function section(title, body, next = '') {
+  return `<section class="block"><h2>${esc(title)}${next ? pill('nav', '查看全部', next) : ''}</h2>${body}</section>`;
+}
+const extraActions = () =>
+  pill('together', '一起听', '', 'radio') + pill('recognize', '听歌识曲', '', 'mic');
+views.home = async (_, seq) => {
+  let blocks = prefs.home.filter((k) => homeRequests[k] && (k !== 'saved' || profile));
+  for (const k of blocks) {
+    let [fn, kind] = homeRequests[k];
+    Promise.resolve()
+      .then(fn)
+      .then(async (arr) => {
+        await wait(0);
+        if (pageToken !== seq) return;
+        const target = $('#block-' + k);
+        if (target) target.innerHTML = cards(subset(arr, 12), kind, true);
+        if (k === 'lists' && $('.hero.fm') && arr?.length) {
+          $('.hero.fm').insertAdjacentHTML('afterbegin', img(cover(arr.at(-1)), 600));
+        }
+      })
+      .catch((e) => {
+        if (pageToken === seq && $('#block-' + k)) $('#block-' + k).innerHTML = fail(e);
+      });
+  }
+  if (profile) loadHomeFeed(seq).catch(() => {});
+  return (
+    heading('主页', extraActions()) +
+    (prefs.home.includes('daily') ? section('专属精选推荐', heroes()) : '') +
+    '<div id="remoteFeed"></div>' +
+    blocks
+      .map((k) => section(homeLabels[k], `<div id="block-${k}">${loading}</div>`, homeRequests[k][2]))
+      .join('')
+  );
+};
+async function loadHomeFeed(seq) {
+  let data = (await api('homepage/block/page', { refresh: false })).data;
+  if (seq !== pageToken || !$('#remoteFeed')) return;
+  let rows = [];
+  for (let block of data?.blocks || []) {
+    const title = block.uiElement?.subTitle?.title;
+    const resources = block.creatives?.flatMap((c) => c.resources || []) || [];
+    const items = resources.flatMap((r) => {
+      let x = r.resourceExtInfo,
+        s = x?.songData || x?.song;
+      if (s?.id) return [card(s, 'song')];
+      const t = {
+        id: +r.resourceId,
+        picUrl: r.uiElement?.image?.imageUrl,
+        name: r.uiElement?.mainTitle?.title,
+      };
+      return t.id && t.name && /list/i.test(r.resourceType) ? [card(t, 'playlist')] : [];
+    });
+    if (title && items.length)
+      rows.push(section(title, `<div class="cards strip">${items.slice(0, 12).join('')}</div>`));
+  }
+  $('#remoteFeed').innerHTML = rows.join('');
+}
+const areas = { 0: '全部', 7: '华语', 96: '欧美', 16: '日本', 8: '韩国' };
+views.news = async (_, seq) =>
+  heading('新歌速递') + tabset(areas, prefs.area, 'area') + songs((await newSongs()).map(simpleSong), seq);
+views.newAlbums = async () =>
+  heading('新碟上架') + tabset(areas, prefs.area, 'area') + cards(await newAlbums(), 'album');
+views.topArtists = async () => heading('热门歌手') + cards(await topArtists(), 'artist');
+views.charts = async () => heading('排行榜') + cards(await charts(), 'playlist');
+const categories = [
+  '推荐歌单',
+  '精品歌单',
+  '华语',
+  '欧美',
+  '日语',
+  '韩语',
+  '粤语',
+  '流行',
+  '摇滚',
+  '民谣',
+  '电子',
+  '说唱',
+  '轻音乐',
+  '古典',
+  '影视原声',
+  'ACG',
+  '治愈',
+  '运动',
+  '夜晚',
+  '学习',
+  '全部',
+];
+views.discover = async ({ cat = '推荐歌单', offset = 0 }) => {
+  const arr =
+    cat === '推荐歌单'
+      ? await recLists()
+      : (
+          await api(cat === '精品歌单' ? 'playlist/highquality/list' : 'playlist/list', {
+            cat: cat === '精品歌单' ? '全部' : cat,
+            order: 'hot',
+            offset,
+            limit: 50,
+            lasttime: 0,
+            total: true,
+          })
+        ).playlists;
+  return (
+    heading('新发现', pill('nav', '私人雷达', 'radar', 'radio')) +
+    `<div class="row actions">${pill('nav', '新歌速递', 'news')}${pill('nav', '新碟上架', 'newAlbums')}${pill('nav', '热门歌手', 'topArtists')}${pill('nav', '个性新歌', 'personal')}</div>` +
+    tabset(Object.fromEntries(categories.map((c) => [c, c])), cat, 'category') +
+    cards(arr, 'playlist') +
+    (categories.indexOf(cat) > 1 ? paging(offset, 50, arr?.length >= 50) : '')
+  );
+};
+function paging(offset, limit, more) {
+  return `<div class="row actions">${offset ? pill('offset', '上一页', Math.max(0, offset - limit)) : ''}${more ? pill('offset', '下一页', offset + limit) : ''}</div>`;
+}
+function requireLogin() {
+  if (!profile) throw Error('登录网易云音乐后即可使用此功能');
+}
+function asList(title, fn, login = false) {
+  return async (arg, seq) => {
+    if (login) requireLogin();
+    return heading(title, pill('reload', '换一批')) + songs((await fn(arg)).map(simpleSong), seq);
+  };
+}
+views.daily = asList(
+  '每日推荐',
+  async () => (await api('v3/discovery/recommend/songs', {})).data.dailySongs,
+  true,
+);
+views.personal = asList('个性化新歌', async () =>
+  (
+    await api('personalized/newsong', { type: 'recommend', limit: 60, areaId: prefs.area }, 'w+')
+  ).result.map((s) => s.song),
+);
+const fm = async (mode = 'EXPLORE') => (await api('v1/radio/get', { mode, limit: 30 })).data || [];
+views.fm = asList('私人漫游', () => fm(), true);
+views.radar = async (_, seq) => {
+  let arr = (await recLists()) || [];
+  let radar = arr.find((x) => x.name.includes('私人雷达'));
+  if (radar) return views.detail({ kind: 'playlist', id: radar.id }, seq);
+  let r = await api('search/get', { s: '私人雷达', type: 1000, limit: 24, offset: 0 });
+  return (
+    heading('私人雷达') +
+    cards(
+      (r.result?.playlists || []).filter((t) => t.name.includes('私人雷达')),
+      'playlist',
+    )
+  );
+};
+views.heart = asList(
+  '心动模式',
+  async () => {
+    let ids = [...liked];
+    if (!ids.length || !accountLists.length) throw Error('需要先收藏歌曲');
+    let id = ids[Math.floor(Math.random() * ids.length)];
+    let d = await api('playmode/intelligence/list', {
+      songId: id,
+      startMusicId: id,
+      playlistId: accountLists[0].id,
+      type: 'fromPlayOne',
+      count: 1,
+    });
+    return details((d.data || []).map((x) => x.id));
+  },
+  true,
+);
+views.similar = asList(
+  '相似歌曲',
+  async ({ id }) =>
+    (await api('v1/discovery/simiSong', { songid: id, limit: 50, offset: 0 }, 'w+')).songs || [],
+);
+views.search = async ({ q = '', type = 1, offset = 0 }, seq) => {
+  let source = prefs.source;
+  const top = heading(q ? `“${q}”` : '搜索') + tabset(sources, source, 'source');
+  if (!q)
+    return (
+      top +
+      section(
+        '搜索历史',
+        `<div class="row">${searches.map((x) => pill('search', x, x)).join('')}${searches.length ? pill('resetSearch', '清空') : ''}</div>`,
+      )
+    );
+  if (source !== 'netease') {
+    let found = await providerSearch(source, q, offset);
+    return (
+      top +
+      songs(
+        found.map((t) => externalSong(t, source)),
+        seq,
+      )
+    );
+  }
+  let d = (await api('search/get', { s: q, type: +type, limit: 50, offset })).result || {};
+  let [items, kind] = {
+    1: [d.songs, 'song'],
+    10: [d.albums, 'album'],
+    100: [d.artists, 'artist'],
+    1000: [d.playlists, 'playlist'],
+    1009: [d.djRadios || d.radios, 'podcast'],
+    2000: [d.djPrograms || d.programs, 'program'],
+  }[type];
+  let body;
+  if (kind === 'song' && items?.length) items = await details(items.map((t) => t.id)).catch(() => items);
+  if (+type === 2000 && !items?.length) {
+    const radio = (await api('search/get', { s: q, type: 1009, limit: 5, offset })).result?.djRadios || [];
+    items = (
+      await Promise.all(
+        radio.map((t) =>
+          programs(t.id, 0, false)
+            .then((v) => v.programs || [])
+            .catch(() => []),
+        ),
+      )
+    )
+      .flat()
+      .filter((x) => x.name.includes(q) || x.radio?.name.includes(q));
+  }
+  if (kind === 'song' || kind === 'program')
+    body = songs((items || []).map(kind === 'song' ? simpleSong : program), seq);
+  else body = cards(items, kind);
+  return (
+    top +
+    tabset(types, type, 'type') +
+    (items?.length ? body : empty('没有找到匹配的内容')) +
+    paging(offset, 50, d.hasMore || items?.length === 50)
+  );
+};
+const programs = (id, offset = 0, asc = false) =>
+  api('dj/program/byradio', { radioId: id, limit: 50, offset, asc }, 'w+');
+views.podcasts = async ({ cat = 'recommend', offset = 0 }) => {
+  let categories = (await api('djradio/category/get', {}, 'w+')).categories || [];
+  let tabs = { recommend: '精选播客', personal: '为你推荐', programs: '推荐节目' };
+  for (let c of categories) tabs['c' + c.id] = c.name;
+  let body;
+  if (cat === 'recommend') body = cards(await podcastList(), 'podcast');
+  else if (cat === 'personal') {
+    let d = await api('djradio/personalize/rcmd', { limit: 40 }, 'w+');
+    body = cards(d.data || d.djRadios, 'podcast');
+  } else if (cat === 'programs')
+    body = cards((await api('program/recommend/v1', { limit: 50, offset }, 'w+')).programs, 'program');
+  else {
+    let d = await api('djradio/hot', { cateId: +cat.slice(1), limit: 30, offset }, 'w+');
+    body = cards(d.djRadios, 'podcast') + paging(offset, 30, d.hasMore || d.djRadios?.length === 30);
+  }
+  return heading('广播') + tabset(tabs, cat, 'podcat') + body;
+};
+Object.assign(actions, {
+  search: (q) => {
+    q = q.trim();
+    $('#query').value = q;
+    $('#query').blur();
+    if (q) {
+      searches = [q, ...searches.filter((s) => s !== q)].slice(0, 24);
+      persist();
+    }
+    return go('search', { q });
+  },
+  type: (v) => go('search', { q: route.arg.q, type: +v }, true),
+  source: (v) => {
+    prefs.source = v;
+    persist();
+    return go('search', { q: route.arg.q }, true);
+  },
+  offset: (n) => go(route.name, { ...route.arg, offset: +n }, true),
+  area: (n) => {
+    prefs.area = +n;
+    persist();
+    return render(route);
+  },
+  category: (cat) => go('discover', { cat }, true),
+  podcat: (cat) => go('podcasts', { cat }, true),
+  card: (k) => {
+    if (dialog.open) dialog.close();
+    const { kind, t } = cardsData.get(k);
+    if (kind === 'song') return playSet([simpleSong(t)]);
+    if (kind === 'program') return showProgram(t);
+    return go('detail', { kind, id: t.id, t });
+  },
+  select: (v) => {
+    if (selected.has(+v)) selected.delete(+v);
+    else selected.add(+v);
+    updateSelected();
+  },
+  selectAll: () => {
+    selected = selected.size ? new Set() : new Set(playingList.map((_, i) => i));
+    updateSelected();
+  },
+  playAll: () => playSet(selectedSongs()),
+  playAt: (v) => playSet(playingList, +v),
+  shuffleAll: () => playSet(selectedSongs(), 0, true),
+  append: () => enqueue(selectedSongs()),
+  bulk: () => download(selectedSongs()),
+});
+
+views.detail = async ({ kind, id, offset = 0, tab = 'hot', asc = false }, seq) => {
+  let item,
+    list = [],
+    other = '',
+    tools = '',
+    isMine = false,
+    sub = false,
+    pageLinks = '';
+  if (kind === 'playlist') {
+    item = (await api('v6/playlist/detail', { id, n: 100, s: 8 })).playlist;
+    if (!item) throw Error('歌单不可用');
+    isMine = profile?.userId != null && item.creator?.userId === profile.userId;
+    sub = !!item.subscribed;
+    let ids = (item.trackIds || []).map((t) => t.id);
+    list = ids.length ? await details(ids, item.tracks || []) : (item.tracks || []).map(simpleSong);
+    if (isMine && id !== accountLists[0]?.id) tools += pill('deleteList', '删除歌单', id);
+  } else if (kind === 'album') {
+    let r = await api('v1/album/' + id);
+    item = r.album;
+    list = (r.songs || []).map((x) =>
+      simpleSong({ ...x, al: { ...x.al, picUrl: x.al?.picUrl || item.picUrl } }),
+    );
+    sub = profile ? (await api('album/detail/dynamic', { id }, 'w+').catch(() => ({}))).isSub : false;
+  } else if (kind === 'artist') {
+    let r = await api('v1/artist/' + id);
+    item = r.artist;
+    sub = !!item.followed;
+    other = tabset({ hot: '热门歌曲', all: '全部歌曲', albums: '专辑' }, tab, 'artTab');
+    if (tab === 'albums') {
+      let x = await api('artist/albums/' + id, { limit: 50, offset, total: true });
+      other += cards(x.hotAlbums, 'album');
+      pageLinks = paging(offset, 50, x.more);
+    } else if (tab === 'all') {
+      let x = await api('v1/artist/songs', { id, order: 'hot', work_type: 1, offset, limit: 100 });
+      list = (x.songs || []).map(simpleSong);
+      pageLinks = paging(offset, 100, x.more || list.length === 100);
+    } else list = (r.hotSongs || []).map(simpleSong);
+  } else if (kind === 'podcast') {
+    let response = await api('djradio/v2/get', { id }, 'w+');
+    item = response.data || response.djRadio;
+    let d = await programs(id, offset, asc);
+    list = (d.programs || []).map((p) => ({
+      ...program(p),
+      extra: { name: p.name, description: p.description, program: p.id },
+    }));
+    sub = !!item?.subed;
+    tools += pill('podSort', asc ? '正序' : '倒序');
+    pageLinks = paging(offset, 50, d.more || offset + list.length < d.count);
+  }
+  if (!item) throw Error('该内容暂不可用');
+  if (seq !== pageToken) return '';
+  detailData = { kind, id, item, isMine, sub };
+  const label = { playlist: '收藏', album: '收藏', artist: '关注', podcast: '订阅' }[kind];
+  if (!isMine) tools += pill('subscribe', sub ? '取消' + label : label, '', sub ? 'check' : 'plus');
+  if (['playlist', 'album'].includes(kind)) tools += pill('resourceShare', '分享');
+  const desc = item.description || item.briefDesc || item.desc || '';
+  return (
+    heading({ playlist: '歌单', album: '专辑', artist: '歌手', podcast: '播客' }[kind]) +
+    `<div class="detail">${img(cover(item), 540, kind === 'artist' ? 'circle' : '')}<div><h2>${esc(item.name)}</h2><b>${esc(item.creator?.nickname || artist(item) || item.category)}</b><p>${esc(desc.slice(0, 220))}</p><div class="row">${tools}</div></div></div>` +
+    other +
+    (tab === 'albums' ? '' : songs(list, seq)) +
+    pageLinks
+  );
+};
+function showProgram(t) {
+  const song = t.mainSong ? program(t) : t;
+  modal(
+    t.name,
+    `<p>${esc(t.description || t.extra?.description || artist(t))}</p>${pill('programPlay', '播放节目', ref(song), 'play', 'primary')}`,
+  );
+}
+views.liked = async (_, seq) => {
+  requireLogin();
+  return heading('收藏歌曲') + songs(await details([...liked]), seq);
+};
+views.playlists = async () => {
+  requireLogin();
+  await refreshLibrary();
+  return (
+    heading(
+      '我的歌单',
+      pill('sortLists', '调整顺序') + pill('createList', '新建歌单', '', 'plus', 'primary'),
+    ) +
+    section(
+      '创建的歌单',
+      cards(
+        accountLists.filter((t) => t.creator?.userId === profile.userId),
+        'playlist',
+      ),
+    ) +
+    section(
+      '收藏的歌单',
+      cards(
+        accountLists.filter((t) => t.creator?.userId !== profile.userId),
+        'playlist',
+      ),
+    )
+  );
+};
+for (let [name, path, kind] of [
+  ['albums', 'album/sublist', 'album'],
+  ['artists', 'artist/sublist', 'artist'],
+  ['subscriptions', 'djradio/get/subed', 'podcast'],
+]) {
+  views[name] = async ({ offset = 0 }) => {
+    requireLogin();
+    let d = await api(path, { limit: 100, offset, total: true }, 'w+');
+    let arr = d.data || d.djRadios || [];
+    return (
+      heading(navItems[name][1]) +
+      cards(arr, kind) +
+      paging(offset, 100, d.hasMore || d.more || arr.length >= 100)
+    );
+  };
+}
+views.cloud = async ({ offset = 0 }, seq) => {
+  requireLogin();
+  let d = await api('v1/cloud/get', { limit: 200, offset }, 'w+');
+  let items = (d.data || []).map((x) => ({
+    ...simpleSong(
+      x.simpleSong || {
+        id: x.songId,
+        name: x.songName || x.fileName,
+        ar: [{ name: x.artist }],
+        al: { name: x.album },
+      },
+    ),
+    cloud: true,
+    cloudId: x.songId,
+  }));
+  return (
+    heading('音乐云盘', pill('uploadPick', '上传本地音乐', '', 'cloud')) +
+    `<small>${(d.size / 1073741824 || 0).toFixed(2)} GB / ${(d.maxSize / 1073741824 || 0).toFixed(1)} GB</small>` +
+    songs(items, seq) +
+    paging(offset, 200, d.hasMore || items.length >= 200)
+  );
+};
+views.history = async ({ tab = 'local' }, seq) => {
+  let items = historyList;
+  if (tab !== 'local') {
+    requireLogin();
+    if (tab === 'cloud')
+      items = (await api('play-record/song/list', { limit: 100 }, 'w+')).data.list.map((x) =>
+        simpleSong(x.data),
+      );
+    else {
+      let d = await api('v1/play/record', { uid: profile.userId, type: tab === 'week' ? 1 : 0 }, 'w+');
+      items = (d.weekData || d.allData || []).map((x) => simpleSong(x.song));
+    }
+  }
+  return (
+    heading('最近播放', tab === 'local' ? pill('clearHistory', '清空历史') : '') +
+    tabset({ local: '本机', cloud: '云端最近', week: '最近一周', all: '全部时间' }, tab, 'histTab') +
+    songs(items, seq)
+  );
+};
+views.local = async ({ filter = '' }, seq) => {
+  const list = tracks
+    .filter((t) => t.local && (t.name + ' ' + artist(t)).toLowerCase().includes(filter.toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+  return (
+    heading(
+      '本地音乐',
+      pill('scan', '导入文件', '', 'plus') + pill('scan', '导入文件夹', 'folder', 'folder', 'primary'),
+    ) +
+    `<input id="localQuery" class="text" placeholder="筛选本地音乐，按回车确认" value="${esc(filter)}">` +
+    (list.length
+      ? songs(list, seq)
+      : empty(filter ? '没有匹配的音乐' : '导入音乐文件或文件夹，自动读取标签、封面和同名 LRC 歌词。'))
+  );
+};
+document.addEventListener('keydown', (e) => {
+  if (e.target.id === 'localQuery' && e.key === 'Enter') go('local', { filter: e.target.value }, true);
+  if (e.target.classList.contains('song') && e.key === 'Enter') dispatch('playAt', e.target.dataset.v);
+});
+views.downloads = async (_, seq) =>
+  heading(
+    '下载',
+    pill('open', '打开文件夹', 'folder', 'folder') + pill('nav', '下载设置', 'settings', 'settings'),
+  ) +
+  '<div id="jobs"></div>' +
+  songs(
+    tracks.filter((t) => t.download),
+    seq,
+  );
+let workers = 0;
+function download(list) {
+  for (let t of list.filter(isOnline)) {
+    if (downloadTasks.some((x) => x.t.id === t.id && ['等待中', '下载中'].includes(x.status))) continue;
+    downloadTasks.unshift({ t, level: prefs.download, status: '等待中' });
+  }
+  if (!downloadTasks.length) return toast('只支持下载网易云音乐授权的歌曲');
+  toast('已加入下载任务');
+  runDownloads();
+  showJobs();
+}
+async function runDownloads() {
+  while (workers < 2) {
+    let task = downloadTasks.findLast((x) => x.status === '等待中');
+    if (!task) break;
+    task.status = '下载中';
+    workers++;
+    (async () => {
+      try {
+        let text = await lyricData(task.t).catch(() => ({}));
+        if (task.status === '取消') return;
+        await rpc('download', { track: { ...task.t, lyricData: text }, level: task.level });
+        task.status = '完成';
+        tracks = await rpc('list');
+        if (route.name === 'downloads') render(route);
+      } catch (e) {
+        task.status = e.message;
+        toast(task.t.name + ' · ' + e.message);
+      } finally {
+        workers--;
+        showJobs();
+        runDownloads();
+      }
+    })();
+  }
+}
+async function showJobs() {
+  if (!$('#jobs')) return;
+  let progress = await rpc('jobs').catch(() => ({}));
+  if (!$('#jobs')) return;
+  $('#jobs').innerHTML = downloadTasks
+    .map(
+      ({ t, status }, i) =>
+        `<div class="setting"><b>${esc(t.name)}</b><span>${esc(status)} ${progress[t.id] ?? ''}${progress[t.id] != null ? '%' : ''}</span>${['等待中', '下载中'].includes(status) ? pill('cancel', '取消', i) : status === '完成' ? pill('forget', '移除记录', i) : pill('retry', '重试', i)}</div>`,
+    )
+    .join('');
+}
+setInterval(() => {
+  if (workers) showJobs();
+}, 900);
+let menuTrack = null;
+function songMenu(t, b) {
+  if (!t) return;
+  menuTrack = t;
+  let choices = [
+    ['next', '下一首播放'],
+    ['append', '加入队列'],
+    ['info', '歌曲详情'],
+  ];
+  if (t.program) choices.push(['program', '节目详情']);
+  if (isOnline(t)) {
+    choices.push(
+      ['like', liked.has(t.id) ? '取消喜欢' : '喜欢歌曲'],
+      ['add', '添加到歌单'],
+      ['comment', '歌曲评论'],
+      ['wiki', '歌曲百科'],
+      ['similar', '相似歌曲'],
+      ['download', '下载歌曲'],
+      ['share', '分享'],
+    );
+    if (album(t).id) choices.push(['album', '查看专辑']);
+    if (people(t)[0]?.id) choices.push(['artist', '查看歌手']);
+    if (route.name === 'detail' && detailData?.isMine && playingList.includes(t))
+      choices.push(['detach', '从歌单移除'], ['move', '调整歌曲顺序']);
+  }
+  if (t.local) choices.push(['upload', '上传到音乐云盘']);
+  if (t.local || t.download) choices.push(['remove', t.local ? '从音乐库移除' : '删除下载文件']);
+  if (t.cloud) choices.push(['removeCloud', '从云盘删除']);
+  showPop(b, choices.map(([k, v]) => pill('choice', v, k)).join(''));
+}
+async function choice(k) {
+  const t = menuTrack;
+  switch (k) {
+    case 'next':
+      return enqueue([t], true);
+    case 'append':
+      return enqueue([t]);
+    case 'info':
+      return modal(
+        '歌曲详情',
+        `<div class="detail">${img(cover(t))}<div><h2>${esc(t.name)}</h2><p>${esc(artist(t))}<br>${esc(album(t).name)}<br>${fmt(dur(t))} · ${esc(t.level || (t.local ? '本地音乐' : sources[t.provider || 'netease']))}</p>${pill('single', '播放', ref(t), 'play', 'primary')}</div></div>`,
+      );
+    case 'program':
+      return showProgram(t);
+    case 'download':
+      return download([t]);
+    case 'share':
+      return share('song', t);
+    case 'remove':
+      if (!confirm(t.local ? '仅从音乐库移除，保留磁盘上的文件？' : '确定删除该下载文件？')) return;
+      await rpc('remove', { id: String(t.id) });
+      tracks = await rpc('list');
+      return render(route);
+    case 'upload':
+      return upload(t);
+    case 'removeCloud':
+      if (!confirm('确认从网易云音乐云盘删除这首歌？')) return;
+      await api('cloud/del', { songIds: [t.cloudId] }, 'w');
+      return render(route);
+    case 'album':
+    case 'artist':
+    case 'similar':
+      if (!$('#immersive').hidden) full(false);
+      if (k === 'similar') return go(k, { id: t.id });
+      return go('detail', { kind: k, id: k === 'album' ? album(t).id : people(t)[0].id });
+    case 'move':
+      return modal(
+        '调整歌曲顺序',
+        `<input class="text" type="number" id="toIndex" min="1" max="${playingList.length}" value="${playingList.indexOf(t) + 1}">${pill('orderSong', '保存到云端')}`,
+      );
+    case 'detach':
+      if (confirm('确认从当前歌单移除？')) return modifyList(t.id, detailData.id, 'del');
+      return;
+    case 'add':
+      requireLogin();
+      return modal(
+        '添加到歌单',
+        accountLists
+          .filter((x) => x.creator?.userId === profile.userId)
+          .map((x) => pill('chooseList', x.name, x.id, 'list'))
+          .join('') + pill('createList', '新建歌单', '', 'plus'),
+      );
+    default:
+      return dispatch(k, t.id);
+  }
+}
+document.addEventListener('contextmenu', (e) => {
+  const row = e.target.closest('.song');
+  if (row) {
+    e.preventDefault();
+    songMenu(playingList[+row.dataset.v], {
+      getBoundingClientRect: () => ({ right: e.clientX + 180, bottom: e.clientY }),
+    });
+  }
+});
+Object.assign(actions, {
+  programPlay: (v) => {
+    dialog.close();
+    return playSet([cardsData.get(v)]);
+  },
+  single: (v) => {
+    dialog.close();
+    return playSet([cardsData.get(v)]);
+  },
+  artTab: (tab) => go('detail', { ...route.arg, tab, offset: 0 }, true),
+  podSort: () => go('detail', { ...route.arg, asc: !route.arg.asc, offset: 0 }, true),
+  histTab: (tab) => go('history', { tab }, true),
+  clearHistory: () => {
+    if (confirm('清空本机最近播放记录？')) {
+      historyList = [];
+      persist();
+      render(route);
+    }
+  },
+  scan: async (v) => {
+    let n = await rpc('scan', { folder: !!v });
+    if (n) {
+      tracks = await rpc('list');
+      toast(`已导入 ${n} 首`);
+      render(route);
+    }
+  },
+  cancel: (i) => {
+    downloadTasks[i].status = '取消';
+    showJobs();
+    return rpc('cancel', { id: String(downloadTasks[i].t.id) });
+  },
+  retry: (i) => {
+    downloadTasks[i].status = '等待中';
+    runDownloads();
+  },
+  forget: (i) => {
+    downloadTasks.splice(i, 1);
+    showJobs();
+  },
+  songMenu: (i, b) => songMenu(playingList[+i], b),
+  currentMore: (_, b) => songMenu(nowTrack(), b),
+  choice,
+  resourceShare: () => share(detailData.kind, detailData.item),
+});

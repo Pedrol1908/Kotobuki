@@ -1,0 +1,387 @@
+use crate::{
+    desktop,
+    library::{valid_id, Library},
+    net::{self, Net},
+    sources,
+};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use serde_json::{json, Value as V};
+use std::{
+    fs::{self, File},
+    io::{Cursor, Read, Seek, SeekFrom},
+    path::PathBuf,
+    sync::Arc,
+    thread,
+};
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+
+pub struct App {
+    pub dir: PathBuf,
+    pub net: Arc<Net>,
+    pub library: Library,
+    pub test: bool,
+}
+type Reply = Response<Box<dyn Read + Send>>;
+fn hdr(name: &str, value: &str) -> Header {
+    Header::from_bytes(name.as_bytes(), value.as_bytes()).unwrap()
+}
+fn bytes(data: impl Into<Vec<u8>>, mime: &str) -> Reply {
+    Response::from_data(data)
+        .with_header(hdr("Content-Type", mime))
+        .boxed()
+}
+fn arg<'a>(params: &'a V, name: &str) -> &'a str {
+    params[name].as_str().unwrap_or_default()
+}
+fn range_header(s: &str, size: u64) -> Result<(u64, u64)> {
+    let (a, b) = s
+        .strip_prefix("bytes=")
+        .and_then(|x| x.split_once('-'))
+        .context("range")?;
+    ensure!(size > 0, "range");
+    let (a, b) = if a.is_empty() {
+        (size.saturating_sub(b.parse()?), size - 1)
+    } else {
+        (
+            a.parse()?,
+            if b.is_empty() {
+                size - 1
+            } else {
+                b.parse::<u64>()?.min(size - 1)
+            },
+        )
+    };
+    ensure!(a <= b, "range");
+    Ok((a, b))
+}
+impl App {
+    fn rpc(&self, p: V) -> Result<V> {
+        let key = arg(&p, "id");
+        let net = &self.net;
+        let state = self.dir.join("player.json");
+        match arg(&p, "op") {
+            "init" => Ok(
+                json!({"state":fs::read(state).ok().and_then(|b|serde_json::from_slice::<V>(&b).ok()),
+                "tracks":self.library.list(),"sources":sources::list(&self.dir),"logged":net.logged_in(),"version":env!("CARGO_PKG_VERSION")}),
+            ),
+            "save" => {
+                net::save(&state, &serde_json::to_vec(&p["state"])?)?;
+                Ok(json!(true))
+            }
+            "api" => net.request(arg(&p, "path"), p["data"].clone(), arg(&p, "mode")),
+            "installSource" => {
+                let files = desktop::pick(false)?;
+                if let Some(file) = files.first() {
+                    sources::install(&self.dir, file)
+                } else {
+                    Ok(V::Null)
+                }
+            }
+            "removeSource" => sources::remove(&self.dir, key),
+            "provider" => {
+                if key.starts_with('x') {
+                    sources::Package::open(&self.dir, key)?.allow(arg(&p["request"], "url"))?
+                }
+                net.external(&p["request"])
+            }
+            "qr" => net.qr(arg(&p, "key")),
+            "session" => Ok(json!(net.logged_in())),
+            "logout" => net.logout(),
+            "match" => {
+                ensure!(arg(&p, "fp").len() < 60000, "无效的音频指纹");
+                let r = net
+                    .http
+                    .get("https://interface.music.163.com/api/music/audio/match")
+                    .query("sessionId", "0123456789abcdef")
+                    .query("algorithmCode", "shazam_v2")
+                    .query("duration", arg(&p, "duration"))
+                    .query("rawdata", arg(&p, "fp"))
+                    .query("times", "1")
+                    .query("decrypt", "1")
+                    .call()?;
+                net::checked(net::json_body(r)?)
+            }
+            "list" => Ok(self.library.list()),
+            "scan" => self.library.scan(desktop::pick(p["folder"] == true)?),
+            "remove" => self.library.remove(key),
+            "download" => self
+                .library
+                .download(net, p["track"].clone(), arg(&p, "level")),
+            "upload" => self.library.upload(net, key),
+            "jobs" => Ok(self.library.jobs()),
+            "cancel" => self.library.cancel(key),
+            "volume" => Ok(json!(desktop::volume(p["value"].as_f64())?)),
+            "open" => {
+                let dest = match key {
+                    "folder" => self.library.music.to_string_lossy().into_owned(),
+                    "upstream" => "https://github.com/youshen2/MeloX".into(),
+                    "releases" => "https://github.com/Pedrol1908/Kotobuki/releases".into(),
+                    "source" => "https://github.com/Pedrol1908/Kotobuki".into(),
+                    _ => bail!("未知地址"),
+                };
+                desktop::open(&dest)?;
+                Ok(json!(true))
+            }
+            "updates" => {
+                let list = net::json_body(
+                    net.http
+                        .get(
+                            "https://api.github.com/repos/Pedrol1908/Kotobuki/releases?per_page=20",
+                        )
+                        .call()?,
+                )?;
+                let d = list.as_array().and_then(|rows| {
+                    rows.iter().find(|d| {
+                        d["assets"].as_array().is_some_and(|a| {
+                            a.iter().any(|v| v["name"] == "Kotobuki-Windows-x64.exe")
+                        })
+                    })
+                });
+                let Some(d) = d else { return Ok(json!({})) };
+                Ok(json!({"tag":d["tag_name"],"notes":d["body"]}))
+            }
+            "test" if self.test => {
+                net::save(
+                    &self.dir.join("results.json"),
+                    &serde_json::to_vec_pretty(&p["report"])?,
+                )?;
+                Ok(V::Null)
+            }
+            _ => bail!("未知操作"),
+        }
+    }
+    fn media(&self, route: &str, range: Option<&str>) -> Result<Reply> {
+        let mut headers = vec![hdr("Accept-Ranges", "bytes")];
+        if let Some(id) = route.strip_prefix("file/") {
+            let path = self.library.file(id)?;
+            let mut f = File::open(&path)?;
+            let size = f.metadata()?.len();
+            let mime = match path
+                .extension()
+                .unwrap()
+                .to_string_lossy()
+                .to_lowercase()
+                .as_str()
+            {
+                "flac" => "audio/flac",
+                "mp4" | "m4a" => "audio/mp4",
+                "aac" => "audio/aac",
+                "ogg" | "opus" => "audio/ogg",
+                "wav" => "audio/wav",
+                "webm" => "audio/webm",
+                _ => "audio/mpeg",
+            };
+            headers.push(hdr("Content-Type", mime));
+            let (status, len) = if let Some(r) = range {
+                let Ok((start, end)) = range_header(r, size) else {
+                    return Ok(Response::empty(416)
+                        .with_header(hdr("Content-Range", &format!("bytes */{size}")))
+                        .boxed());
+                };
+                f.seek(SeekFrom::Start(start))?;
+                headers.push(hdr("Content-Range", &format!("bytes {start}-{end}/{size}")));
+                (206, end - start + 1)
+            } else {
+                (200, size)
+            };
+            return Ok(Response::new(
+                StatusCode(status),
+                headers,
+                f.take(len),
+                Some(len as usize),
+                None,
+            )
+            .boxed());
+        }
+        let params = route.split_once('?').context("url")?.1;
+        let url = url::form_urlencoded::parse(params.as_bytes())
+            .find(|(k, _)| k == "url")
+            .context("url")?
+            .1;
+        let r = self.net.audio(&url, range)?;
+        let status = r.status();
+        let len = r.header("Content-Length").and_then(|x| x.parse().ok());
+        for name in ["Content-Type", "Content-Range"] {
+            if let Some(v) = r.header(name) {
+                if let Ok(h) = Header::from_bytes(name.as_bytes(), v.as_bytes()) {
+                    headers.push(h)
+                }
+            }
+        }
+        Ok(Response::new(StatusCode(status), headers, r.into_reader(), len, None).boxed())
+    }
+    fn route(&self, req: &mut Request, base: &str, host: &str) -> Result<Reply> {
+        ensure!(
+            req.headers()
+                .iter()
+                .any(|h| h.field.equiv("Host") && h.value.as_str() == host),
+            "host"
+        );
+        let route = req.url().strip_prefix(base).context("session")?.to_string();
+        if req.method() == &Method::Post && route == "rpc" {
+            ensure!(
+                req.headers()
+                    .iter()
+                    .any(|h| h.field.equiv("X-Kotobuki") && h.value.as_str() == "1"),
+                "origin"
+            );
+            let res = serde_json::from_reader(req.as_reader().take(32 * 1024 * 1024))
+                .map_err(Into::into)
+                .and_then(|v| self.rpc(v));
+            let body = match res {
+                Ok(v) => json!({"ok":v}),
+                Err(e) => json!({"error":format!("{e}")}),
+            };
+            return Ok(bytes(
+                serde_json::to_vec(&body)?,
+                "application/json; charset=utf-8",
+            ));
+        }
+        ensure!(matches!(req.method(), Method::Get | Method::Head), "method");
+        let path = route.split('?').next().unwrap_or_default();
+        let js = "text/javascript; charset=utf-8";
+        let reply = match path {
+            "" => bytes(
+                include_bytes!("../ui/index.html"),
+                "text/html; charset=utf-8",
+            ),
+            "style.css" => bytes(include_bytes!("../ui/style.css"), "text/css"),
+            "app.js" => bytes(include_bytes!("../ui/app.js"), js),
+            "notices.txt" => bytes(
+                include_bytes!("../licenses/NOTICES.txt"),
+                "text/plain; charset=utf-8",
+            ),
+            "player.js" => bytes(include_bytes!("../ui/player.js"), js),
+            "catalog.js" => bytes(include_bytes!("../ui/catalog.js"), js),
+            "social.js" => bytes(include_bytes!("../ui/social.js"), js),
+            "test.js" if self.test => bytes(include_bytes!("../tests/smoke.js"), js),
+            "logo.png" => bytes(
+                include_bytes!(
+                    "../../MeloXDesktop/Assets.xcassets/AppIcon.appiconset/AppIcon-256.png"
+                ),
+                "image/png",
+            ),
+            "fingerprint.js" => bytes(
+                include_bytes!(concat!(env!("OUT_DIR"), "/fingerprint.js")),
+                js,
+            ),
+            "wasm.js" => bytes(
+                include_bytes!("../../MeloXDesktop/Resources/AudioFingerprint/afp.wasm.js"),
+                js,
+            ),
+            "qq.js" => bytes(include_bytes!(concat!(env!("OUT_DIR"), "/qq-music.js")), js),
+            "itunes.js" => bytes(
+                include_bytes!(concat!(env!("OUT_DIR"), "/itunes-previews.js")),
+                js,
+            ),
+            f if f.starts_with("custom/") => {
+                ensure!(
+                    req.headers()
+                        .iter()
+                        .any(|h| h.field.equiv("Sec-Fetch-Dest") && h.value.as_str() == "worker"),
+                    "worker only"
+                );
+                bytes(sources::Package::open(&self.dir, &f[7..])?.worker()?, js)
+            }
+            f if f.starts_with("asset/") => {
+                let (id, name) = f[6..].split_once('/').context("asset")?;
+                let mime = if name.ends_with(".wav") {
+                    "audio/wav"
+                } else if name.ends_with(".flac") {
+                    "audio/flac"
+                } else {
+                    "audio/mpeg"
+                };
+                bytes(sources::Package::open(&self.dir, id)?.asset(name)?, mime)
+            }
+            "stream" => {
+                return self.media(
+                    &route,
+                    req.headers()
+                        .iter()
+                        .find(|h| h.field.equiv("Range"))
+                        .map(|h| h.value.as_str()),
+                )
+            }
+            f if f.starts_with("file/") => {
+                return self.media(
+                    f,
+                    req.headers()
+                        .iter()
+                        .find(|h| h.field.equiv("Range"))
+                        .map(|h| h.value.as_str()),
+                )
+            }
+            f if f.starts_with("cover/") && valid_id(&f[6..]) => {
+                let img = fs::read(self.dir.join(format!("{}.img", &f[6..])))?;
+                let mime = if img.starts_with(b"\x89PNG") {
+                    "image/png"
+                } else if img.starts_with(b"RIFF") {
+                    "image/webp"
+                } else {
+                    "image/jpeg"
+                };
+                Response::new(
+                    StatusCode(200),
+                    vec![hdr("Content-Type", mime)],
+                    Cursor::new(img.clone()),
+                    Some(img.len()),
+                    None,
+                )
+                .boxed()
+            }
+            _ => bail!("路径不存在"),
+        };
+        Ok(reply)
+    }
+}
+pub fn start(app: Arc<App>) -> Result<String> {
+    let server = Arc::new(Server::http(("127.0.0.1", 0)).map_err(|e| anyhow!("{e}"))?);
+    let host = server.server_addr().to_string();
+    let prefix = format!("/{}/", hex::encode(rand::random::<[u8; 24]>()));
+    let address = format!("http://{host}{prefix}");
+    for _ in 0..12 {
+        let (app, server, prefix, host) =
+            (app.clone(), server.clone(), prefix.clone(), host.clone());
+        thread::spawn(move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            for mut req in server.incoming_requests() {
+                let worker = req
+                    .url()
+                    .strip_prefix(&prefix)
+                    .is_some_and(|s| s.starts_with("custom/"));
+                let policy = if worker {
+                    "default-src 'none'; connect-src 'none'; worker-src 'none'; script-src 'none'"
+                } else {
+                    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'"
+                };
+                let response = app
+                    .route(&mut req, &prefix, &host)
+                    .unwrap_or_else(|_| Response::empty(404).boxed());
+                let response = response
+                    .with_header(hdr("Referrer-Policy", "no-referrer"))
+                    .with_header(hdr("Cache-Control", "no-store"))
+                    .with_header(hdr("X-Content-Type-Options", "nosniff"))
+                    .with_header(hdr("Content-Security-Policy", policy));
+                let _ = req.respond(response);
+            }
+        });
+    }
+    Ok(address)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn seek() {
+        assert_eq!(range_header("bytes=5-", 10).unwrap(), (5, 9));
+        assert_eq!(range_header("bytes=-3", 10).unwrap(), (7, 9));
+        assert_eq!(range_header("bytes=0-16", 10).unwrap(), (0, 9));
+        for s in ["bytes=-0", "bytes=10-", "bytes=6-4", "bytes=1-2,4-5"] {
+            assert!(range_header(s, 10).is_err())
+        }
+    }
+}

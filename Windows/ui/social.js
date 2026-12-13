@@ -1,0 +1,929 @@
+'use strict';
+async function allPlaylists(uid) {
+  let combined = [],
+    seen = new Set();
+  for (;;) {
+    const d = await api('user/playlist', { uid, limit: 2000, offset: combined.length, includeVideo: true });
+    for (const t of d.playlist || []) {
+      if (seen.has(t.id)) throw Error('歌单顺序发生变化，请刷新后重试');
+      seen.add(t.id);
+      combined.push(t);
+    }
+    if (!d.playlist?.length || !(d.more ?? d.playlist.length === 2000)) break;
+  }
+  return { playlist: combined };
+}
+async function refreshLibrary() {
+  if (!profile) return;
+  const uid = profile.userId;
+  let [lists, favorites] = await Promise.allSettled([allPlaylists(uid), api('song/like/get', { uid })]);
+  if (uid !== profile?.userId) return;
+  if (lists.status === 'fulfilled') accountLists = lists.value.playlist || [];
+  else throw lists.reason;
+  if (favorites.status === 'fulfilled') liked = new Set(favorites.value.ids || []);
+  if (!liked.size && accountLists[0]?.specialType === 5) {
+    let p = await api('v6/playlist/detail', { id: accountLists[0].id, n: 0, s: 8 });
+    liked = new Set(p.playlist?.trackIds?.map((x) => x.id) || []);
+  }
+  markPlaying();
+}
+async function loadAccount() {
+  let d = await api('w/nuser/account/get').catch(() => ({}));
+  if (!d.profile) d = await api('nuser/account/get');
+  if (!d.profile) throw Error('当前账号登录状态已过期，请重新登录');
+  profile = d.profile;
+  nav();
+  await refreshLibrary();
+}
+async function signedIn() {
+  await loadAccount();
+  if (dialog.open) dialog.close();
+  toast(`已登录 ${profile.nickname}`);
+  render(route);
+}
+async function account() {
+  if (profile) {
+    dialog.close();
+    return go('profile', { id: profile.userId });
+  }
+  const m = modal(
+    '登录网易云音乐',
+    `<div class="welcome"><div id="qr">${loading}</div><p id="qrText">使用网易云音乐 App 扫码确认</p><div class="row">${pill('account', '刷新二维码')}${pill('webLogin', '官方网页登录', '', '', 'primary')}</div><small>登录会话使用 Windows 当前用户密钥加密保存在本机。</small></div>`,
+  );
+  try {
+    const d = await rpc('qr');
+    if (!dialog.open || modalId !== m) return;
+    $('#qr').innerHTML = imgQR(d.img);
+    while (dialog.open && m === modalId) {
+      await wait(2000);
+      if (!dialog.open || m !== modalId) break;
+      const r = await rpc('qr', { key: d.key });
+      if (m !== modalId) return;
+      if (r.code === 803) return signedIn();
+      $('#qrText').textContent =
+        { 802: '已扫码，请在手机上确认', 801: '使用网易云音乐 App 扫码确认', 800: '二维码已过期，请刷新' }[
+          r.code
+        ] || '请刷新二维码';
+      if (![801, 802].includes(r.code)) break;
+    }
+  } catch (e) {
+    if (dialog.open && modalId === m) $('#qr').textContent = e.message;
+  }
+}
+const imgQR = (s) => `<img class="qr" alt="网易云登录二维码" src="${esc(s)}">`;
+async function webLogin() {
+  let m = modal(
+    '官方网页登录',
+    `<p>请在新打开的网易云音乐窗口中完成登录，验证通过后该窗口将自动关闭。</p>${pill('checkSession', '我已登录')}`,
+  );
+  web('login');
+  while (dialog.open && modalId === m) {
+    await wait(1600);
+    if (modalId === m && (await rpc('session'))) return signedIn();
+  }
+}
+views.profile = async ({ id }) => {
+  let d = await api('v1/user/detail/' + id, {}, 'w').catch(() =>
+      api('w/v1/user/detail/' + id, { all: 'true', userId: +id }, 'e'),
+    ),
+    u = d.profile || profile;
+  const lists =
+    (await api('user/playlist', { uid: id, limit: 200, offset: 0, includeVideo: true })).playlist || [];
+  return (
+    heading('个人主页', id === profile?.userId ? pill('logout', '退出登录') : pill('chat', '发私信', id)) +
+    `<div class="detail">${img(u.avatarUrl, 320, 'circle')}<div><h2>${esc(u.nickname)}</h2><p>${esc(u.signature)}</p><b>等级 ${d.level ?? '—'}　听歌 ${d.listenSongs ?? '—'} 首　关注 ${u.follows}　粉丝 ${u.followeds}</b></div></div>` +
+    section('歌单', cards(lists, 'playlist'))
+  );
+};
+async function like(id) {
+  requireLogin();
+  id = +id;
+  let yes = !liked.has(id);
+  await api('radio/like', { trackId: id, alg: 'itembased', like: yes, time: '3' }, 'e');
+  if (yes) liked.add(id);
+  else liked.delete(id);
+  markPlaying();
+  toast(yes ? '已加入收藏歌曲' : '已取消喜欢');
+  if (route.name === 'liked') render(route);
+}
+async function subscribe() {
+  requireLogin();
+  const entry = detailData,
+    { kind, id, sub } = entry;
+  const type = { playlist: 'playlist', album: 'album', podcast: 'djradio', artist: 'artist' }[kind];
+  const params = kind === 'artist' ? { artistId: id, artistIds: JSON.stringify([id]) } : { id };
+  const op = kind === 'playlist' ? 'subscribe' : 'sub';
+  await api(`${type}/${sub ? 'un' : ''}${op}`, params, kind === 'playlist' ? 'e' : 'w');
+  entry.sub = !sub;
+  toast(sub ? '已取消' : '操作成功');
+  if (entry === detailData)
+    $('[data-a=subscribe]').textContent =
+      (entry.sub ? '取消' : '') + ({ artist: '关注', podcast: '订阅' }[kind] || '收藏');
+  refreshLibrary().catch(problem);
+}
+async function modifyList(id, pid, op) {
+  requireLogin();
+  const p = { pid: +pid, op, trackIds: JSON.stringify([String(id)]), imme: 'true' };
+  const path = 'v1/playlist/manipulate/tracks';
+  const d = await api(path, p, 'e', true);
+  if (d.code === 512) await api(path, { ...p, trackIds: JSON.stringify([String(id), String(id)]) }, 'e');
+  else if (d.code !== 200) throw Error(d.message || d.msg || '操作失败');
+  dialog.close();
+  toast(op === 'add' ? '已添加到歌单' : '已移除');
+  if (route.name === 'detail' && route.arg.id === +pid) render(route);
+}
+async function upload(t) {
+  requireLogin();
+  if (!confirm(`确认上传《${t.name}》到网易云音乐云盘？`)) return;
+  dialog.close();
+  toast('正在上传，请稍候…');
+  await rpc('upload', { id: String(t.id) });
+  toast('上传成功');
+  if (route.name === 'cloud') render(route);
+}
+function textInput(id, placeholder, area = false) {
+  return area
+    ? `<textarea id="${id}" class="text" placeholder="${esc(placeholder)}" maxlength="1000"></textarea>`
+    : `<input class="text" id="${id}" placeholder="${esc(placeholder)}" maxlength="300">`;
+}
+Object.assign(actions, {
+  account,
+  webLogin,
+  like,
+  subscribe,
+  checkSession: signedIn,
+  logout: async () => {
+    if (!confirm('确定退出登录并清除本机保存的会话？')) return;
+    await rpc('logout');
+    profile = null;
+    liked.clear();
+    accountLists = [];
+    historyPages = [];
+    leaveRoom();
+    go('home', {}, true);
+  },
+  chooseList: (id) => modifyList(menuTrack.id, +id, 'add'),
+  createList: () =>
+    modal(
+      '新建歌单',
+      textInput('newName', '歌单名称') +
+        `<div class="setting"><label><input id="private" type="checkbox"> 设为私密歌单</label>${pill('makeList', '创建', '', '', 'primary')}</div>`,
+    ),
+  makeList: async () => {
+    requireLogin();
+    const name = $('#newName').value.trim();
+    if (!name) throw Error('请填写歌单名称');
+    await api(
+      'playlist/create',
+      { name, privacy: $('#private').checked ? '10' : '0', type: 'NORMAL' },
+      'w',
+    );
+    dialog.close();
+    toast('歌单已创建');
+    go('playlists');
+  },
+  deleteList: async (id) => {
+    if (!confirm(`确认删除歌单「${detailData.item.name}」？该操作会同步到云端。`)) return;
+    await api('playlist/remove', { ids: JSON.stringify([+id]) }, 'w');
+    go('playlists', {}, true);
+  },
+  orderSong: async () => {
+    let pos = +$('#toIndex').value - 1;
+    let ids = playingList.map((t) => t.id);
+    if (pos < 0 || pos >= ids.length || !Number.isInteger(pos)) throw Error('请输入有效序号');
+    ids.splice(pos, 0, ...ids.splice(playingList.indexOf(menuTrack), 1));
+    await api(
+      'playlist/manipulate/tracks',
+      { pid: detailData.id, trackIds: JSON.stringify(ids), op: 'update' },
+      'e',
+    );
+    dialog.close();
+    render(route);
+  },
+  uploadPick: () =>
+    modal(
+      '选择本地音乐',
+      tracks.some((t) => t.local)
+        ? tracks
+            .filter((t) => t.local)
+            .map((t) => pill('uploadTrack', t.name, ref(t), 'cloud'))
+            .join('')
+        : empty('请先在本地音乐中导入文件', pill('pickLocal', '前往导入')),
+    ),
+  pickLocal: () => {
+    dialog.close();
+    go('local');
+  },
+  uploadTrack: (v) => upload(cardsData.get(v)),
+});
+function commentHTML(c, id, reply = true) {
+  const u = c.user || {};
+  return `<div class="comment">${img(u.avatarUrl, 80, 'circle')}<div><button data-a="profile" data-v="${esc(u.userId)}">${esc(u.nickname || '云村用户')}</button><small>${new Date(c.time).toLocaleDateString()}　♡ ${esc(c.likedCount || 0)}</small><p>${esc(c.content)}</p>${reply ? pill('replies', `${c.replyCount || '查看'} 回复`, ref({ id, parentCommentId: c.commentId })) : ''}</div></div>`;
+}
+async function comments(id, offset = 0) {
+  let m = modal('歌曲评论', loading, true);
+  let d = await api(
+    'v1/resource/comments/R_SO_4_' + id,
+    { rid: +id, limit: 30, offset, beforeTime: 0 },
+    'w+',
+  );
+  if (m !== modalId) return;
+  modal(
+    `歌曲评论 · ${d.total || 0}`,
+    (!offset && d.hotComments?.length
+      ? section('精彩评论', d.hotComments.map((c) => commentHTML(c, id)).join(''))
+      : '') +
+      section('最新评论', d.comments?.map((c) => commentHTML(c, id)).join('') || empty()) +
+      `<div class="row">${offset ? pill('commentPage', '上一页', ref([id, offset - 30])) : ''}${d.more ? pill('commentPage', '下一页', ref([id, offset + 30])) : ''}</div>`,
+    true,
+  );
+}
+async function replies(key) {
+  let { id, parentCommentId, time = -1 } = cardsData.get(key);
+  let d = (
+    await api(
+      'resource/comment/floor/get',
+      { parentCommentId, threadId: `R_SO_4_${id}`, time, limit: 30 },
+      'w+',
+    )
+  ).data;
+  modal(
+    '评论回复',
+    pill('comment', '返回评论', id) +
+      ((d?.comments || []).map((c) => commentHTML(c, id, false)).join('') || empty('暂无回复')) +
+      (d?.hasMore
+        ? pill('replies', '下一页', ref({ id, parentCommentId, time: d.time || d.comments.at(-1)?.time }))
+        : ''),
+    true,
+  );
+}
+async function wiki(id) {
+  const d = await api('song/play/about/block/page', { songId: +id });
+  const info = new Set();
+  function collect(o) {
+    if (!o || typeof o !== 'object') return;
+    for (let [key, v] of Object.entries(o)) {
+      if (typeof v === 'object') collect(v);
+      else if (
+        /^(title|name|text|content|desc|description|subTitle|value)$/i.test(key) &&
+        typeof v === 'string' &&
+        v.trim() &&
+        !/^https?:/.test(v)
+      )
+        info.add(v);
+    }
+  }
+  collect(d.data || d.blocks);
+  modal('歌曲百科', [...info].map((x) => `<p>${esc(x)}</p>`).join('') || empty('这首歌暂无百科资料'), true);
+}
+async function copyText(text) {
+  await navigator.clipboard.writeText(text);
+  toast('已复制到剪贴板');
+}
+let shareItem;
+function share(kind, t) {
+  const url = `https://music.163.com/${kind}?id=${t.id}`;
+  shareItem = { type: kind, id: t.id, name: t.name, url };
+  modal(
+    '分享',
+    `<h3>${esc(t.name)}</h3><p>${esc(url)}</p><div class="row">${pill('copyLink', '复制链接')}${pill('systemShare', '系统分享')}${pill('sharePrivate', '私信分享')}${kind === 'album' ? '' : pill('timeline', '转发到动态')}</div>`,
+  );
+}
+function unpack(s) {
+  try {
+    return typeof s === 'string' ? JSON.parse(s) : s || {};
+  } catch {
+    return { msg: String(s || '') };
+  }
+}
+function messageHTML(msg) {
+  const p = unpack(msg);
+  let html = esc(p.msg || p.text);
+  for (let k of ['song', 'album', 'playlist'])
+    if (p[k]) html += pill('card', p[k].name, ref({ t: p[k], kind: k }), 'list');
+  return html || '［消息］';
+}
+async function contacts() {
+  requireLogin();
+  const all = [];
+  for (let offset = 0; offset < 1000; ) {
+    let d = await api('user/getfollows/' + profile.userId, { limit: 100, offset, order: true }, 'w+');
+    if (!d.follow?.length) break;
+    all.push(...d.follow);
+    offset += d.follow.length;
+    if (!d.more) break;
+  }
+  return [...new Map(all.map((x) => [x.userId, x])).values()];
+}
+views.messages = async ({ tab = 'messages', offset = 0 }) => {
+  requireLogin();
+  const top =
+    heading('私信', pill('reload', '刷新')) +
+    tabset({ messages: '最近会话', contacts: '联系人' }, tab, 'messageTab');
+  let items =
+    tab === 'contacts'
+      ? (await contacts()).map((u) => ({ fromUser: u }))
+      : (await api('msg/private/users', { offset, limit: 40, total: 'true' }, 'w+')).msgs || [];
+  return (
+    top +
+    (items
+      .map((v) => {
+        let user = v.fromUser?.userId === profile.userId ? v.toUser : v.fromUser;
+        if (!user) return '';
+        return `<div class="contact" data-a="chat" data-v="${esc(user.userId)}">${img(user.avatarUrl, 90, 'circle')}<div><b>${esc(user.nickname)}</b><small>${esc(unpack(v.lastMsg).msg || user.signature || '')}</small></div>${v.newMsgCount ? `<em>${esc(v.newMsgCount)}</em>` : ''}</div>`;
+      })
+      .join('') || empty('没有私信')) +
+    (tab === 'messages' ? paging(offset, 40, items.length === 40) : '')
+  );
+};
+views.chat = async ({ id, time = -1 }) => {
+  requireLogin();
+  const d = await api('msg/private/history', { userId: +id, limit: 40, time, total: 'true' }, 'w+');
+  let items = d.msgs || [],
+    u = items.flatMap((x) => [x.fromUser, x.toUser]).find((x) => x?.userId === +id);
+  return (
+    heading(u?.nickname || '私信', pill('chat', '最新消息', id)) +
+    (d.more ? pill('older', '更早的消息', items.at(-1)?.time) : '') +
+    items
+      .reverse()
+      .map(
+        (v) =>
+          `<div class="bubble ${v.fromUser?.userId === profile.userId ? 'mine' : ''}"><small>${esc(v.fromUser?.nickname)} · ${new Date(v.time).toLocaleString()}</small><p>${messageHTML(v.msg)}</p></div>`,
+      )
+      .join('') +
+    `<div class="compose">${textInput('dm', '输入私信内容', true)}${pill('sendText', '发送', id, '', 'primary')}</div>`
+  );
+};
+async function sendMessage(id, text, resource) {
+  const data = { userIds: JSON.stringify([+id]), msg: text, type: resource?.type || 'text' };
+  if (resource) data.id = resource.id;
+  if (!text && !resource) throw Error('请输入消息内容');
+  await api('msg/private/send', data, 'e');
+  toast('已发送');
+}
+Object.assign(actions, {
+  comment: (id) => comments(id),
+  commentPage: (v) => comments(...cardsData.get(v)),
+  replies,
+  wiki,
+  profile: (id) => {
+    dialog.close();
+    go('profile', { id: +id });
+  },
+  messageTab: (tab) => go('messages', { tab }, true),
+  chat: (id) => go('chat', { id: +id }),
+  older: (time) => go('chat', { ...route.arg, time: +time }),
+  sendText: async (id) => {
+    await sendMessage(id, $('#dm').value.trim());
+    go('chat', { id: +id }, true);
+  },
+  copyLink: () => copyText(shareItem.url),
+  systemShare: () =>
+    navigator.share
+      ? navigator.share({ title: shareItem.name, url: shareItem.url })
+      : copyText(shareItem.url),
+  sharePrivate: async () =>
+    modal(
+      '私信分享',
+      `<select id="target">${(await contacts()).map((u) => `<option value="${esc(u.userId)}">${esc(u.nickname)}</option>`).join('')}</select>` +
+        textInput('message', '附言（选填）', true) +
+        pill('sendResource', '发送', '', '', 'primary'),
+    ),
+  sendResource: async () => {
+    let id = $('#target').value;
+    if (!id) throw Error('请选择收件人');
+    await sendMessage(id, $('#message').value.trim(), shareItem);
+    dialog.close();
+  },
+  timeline: () => {
+    requireLogin();
+    modal(
+      '转发到动态',
+      textInput('moment', '说点什么…', true) + pill('postMoment', '发布到动态', '', '', 'primary'),
+    );
+  },
+  postMoment: async () => {
+    await api(
+      'share/friends/resource',
+      { type: shareItem.type, id: shareItem.id, msg: $('#moment').value.trim() },
+      'e',
+    );
+    dialog.close();
+    toast('已发布');
+  },
+});
+
+let room = null,
+  roomPoll = null,
+  remoteCommand = false,
+  lastCommand = 0,
+  pollActive = false;
+const together = (route, p = {}, mode = 'e') => api('listen/together/' + route, p, mode);
+const roomState = () => ({
+  roomId: room?.roomId,
+  songId: nowTrack()?.id,
+  playStatus: audio.paused ? 'PAUSE' : 'PLAY',
+  progress: Math.round(audio.currentTime * 1000),
+});
+async function togetherDialog() {
+  if (!profile) return account();
+  const d = await together('status/get', {}, 'w+').catch(() => null);
+  if (d?.data?.isInRoom && d.data.roomInfo) enterRoom(d.data.roomInfo);
+  if (room) {
+    return modal(
+      '一起听',
+      `<h3>房间 ${esc(room.roomId)}</h3><p>${esc(room.roomUsers?.map((x) => x.nickname).join('、') || '等待朋友加入')}</p>` +
+        pill('invite', '复制邀请链接') +
+        pill('endRoom', '结束一起听'),
+    );
+  }
+  modal(
+    '一起听',
+    `<p>和朋友同步播放网易云音乐歌曲。请先选好歌曲，再创建房间。</p>${pill('newRoom', '创建房间', '', 'radio', 'primary')}` +
+      textInput('inviteUrl', '粘贴一起听邀请链接') +
+      pill('joinRoom', '加入房间'),
+  );
+}
+function leaveRoom() {
+  clearInterval(roomPoll);
+  room = null;
+  lastCommand = 0;
+}
+function enterRoom(info) {
+  if (!info?.roomId) throw Error('房间暂不可用');
+  leaveRoom();
+  room = info;
+  roomPoll = setInterval(pollRoom, 4200);
+  pollRoom();
+}
+function shareQueue() {
+  if (!room || remoteCommand) return;
+  let ids = queue.filter(isOnline).map((t) => String(t.id));
+  if (!ids.length) return;
+  let playlistParam = JSON.stringify({
+    commandType: 'REPLACE',
+    version: [{ userId: profile.userId, version: Date.now() }],
+    anchorSongId: '',
+    anchorPosition: -1,
+    randomList: ids,
+    displayList: ids,
+  });
+  together('sync/list/command/report', { roomId: room.roomId, playlistParam }).catch(problem);
+}
+function syncRoom(commandType, former = -1) {
+  if (!room || remoteCommand || !isOnline(nowTrack())) return;
+  let { roomId, progress, playStatus, songId } = roomState();
+  let commandInfo = JSON.stringify({
+    commandType,
+    progress,
+    playStatus,
+    formerSongId: String(former),
+    targetSongId: String(songId),
+    clientSeq: Date.now(),
+  });
+  together('play/command/report', { roomId, commandInfo }).catch(problem);
+}
+async function pollRoom() {
+  if (!room || pollActive) return;
+  pollActive = true;
+  try {
+    const id = room.roomId;
+    if (isOnline(nowTrack())) await together('heartbeat', roomState());
+    const { data } = await together('sync/playlist/get', { roomId: id });
+    let c = data.playCommand;
+    if (!c || room?.roomId !== id || c.userId == profile.userId || +c.serverSeq <= lastCommand) return;
+    lastCommand = +c.serverSeq;
+    remoteCommand = true;
+    let ids = (data.playlist?.displayList?.result || []).map(Number);
+    if (ids.length && ids.join() !== queue.map((t) => t.id).join()) {
+      queue = await details(ids);
+      current = queue.findIndex((t) => t.id === loadedId);
+      updatePanel();
+    }
+    let i = queue.findIndex((t) => t.id == c.targetSongId);
+    if (i < 0) {
+      queue.push(...(await details([+c.targetSongId])));
+      i = queue.length - 1;
+    }
+    if (i !== current || !audio.src) await play(i, c.progress / 1000);
+    if (Math.abs(audio.currentTime - c.progress / 1000) > 1.5) seek(c.progress / 1000);
+    await toggle(c.playStatus === 'PLAY');
+  } catch (e) {
+    if (room) toast('一起听同步失败 · ' + e.message);
+  } finally {
+    remoteCommand = false;
+    pollActive = false;
+  }
+}
+Object.assign(actions, {
+  together: togetherDialog,
+  newRoom: async () => {
+    if (!isOnline(nowTrack())) throw Error('请先播放一首网易云音乐歌曲');
+    const d = await together('room/create', { refer: 'songplay_more' });
+    enterRoom(d.data?.roomInfo);
+    shareQueue();
+    syncRoom('PLAY');
+    togetherDialog();
+  },
+  joinRoom: async () => {
+    const text = $('#inviteUrl').value.replaceAll('&amp;', '&'),
+      roomId = text.match(/[?&]roomId=([^&\s]+)/)?.[1],
+      inviterId = text.match(/[?&]inviterId=(\d+)/)?.[1];
+    if (!roomId || !inviterId) throw Error('邀请链接不完整');
+    let d = await together('room/check', { roomId });
+    if (!d.data?.isJoinable) throw Error('无法加入该房间');
+    const result = await together('play/invitation/accept', { refer: 'inbox_invite', roomId, inviterId });
+    enterRoom(result.data.roomInfo);
+    togetherDialog();
+  },
+  invite: () =>
+    copyText(
+      'https://st.music.163.com/listen-together/share/?' +
+        new URLSearchParams({
+          roomId: room.roomId,
+          inviterId: profile.userId,
+          songId: nowTrack()?.id || 0,
+        }),
+    ),
+  endRoom: async () => {
+    if (confirm('确定结束当前一起听？')) {
+      await together('end/v2', { roomId: room.roomId });
+      leaveRoom();
+      dialog.close();
+    }
+  },
+});
+globalThis.require = () => ({ info: () => {}, warn: console.warn, error: console.error });
+async function fingerprint(samples) {
+  await loadScript('wasm.js');
+  await loadScript('fingerprint.js');
+  return Promise.race([
+    globalThis.GenerateFP(samples),
+    wait(14000).then(() => {
+      throw Error('音频指纹生成超时');
+    }),
+  ]);
+}
+async function recognize(method) {
+  const system = method === 'system';
+  const stream = system
+    ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+    : await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false },
+      });
+  let rec, m, stop;
+  const close = () => {
+    if (rec?.state === 'recording') rec.stop();
+    stream.getTracks().forEach((t) => t.stop());
+  };
+  try {
+    if (!stream.getAudioTracks().length) throw Error('请在选择共享内容时勾选共享音频');
+    const chunks = [];
+    m = modal(
+      '正在听歌识曲',
+      '<div class="welcome"><div class="pulse">' +
+        icon('wave') +
+        '</div><p id="recordTime">采集 8 秒音频…</p>' +
+        pill('dismiss', '取消') +
+        '</div>',
+    );
+    dialog.addEventListener('close', close, { once: true });
+    rec = new MediaRecorder(new MediaStream(stream.getAudioTracks()));
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    stop = new Promise((res, rej) => {
+      rec.onstop = res;
+      rec.onerror = () => rej(Error('录音失败'));
+    });
+    rec.start();
+    for (let i = 8; i > 0 && dialog.open && modalId === m; i--) {
+      $('#recordTime').textContent = `聆听中 · ${i} 秒`;
+      await wait(1000);
+    }
+    close();
+    await stop;
+    if (modalId !== m || !dialog.open) return;
+    $('#recordTime').textContent = '正在匹配曲库…';
+    const offline = new OfflineAudioContext(1, 64000, 8000);
+    const buffer = await offline.decodeAudioData(await new Blob(chunks).arrayBuffer());
+    const source = offline.createBufferSource();
+    source.buffer = buffer;
+    source.connect(offline.destination);
+    source.start();
+    let fp = await fingerprint((await offline.startRendering()).getChannelData(0));
+    if (modalId !== m) return;
+    let d = await rpc('match', { fp, duration: '8' });
+    if (modalId !== m) return;
+    const result = (d.data?.result || []).map((x) => x.song).filter(Boolean);
+    modal(
+      '识别结果',
+      result.length
+        ? cards(result, 'song')
+        : empty('未识别到歌曲，换一段试试。', pill('recognize', '重新识别')),
+      true,
+    );
+  } finally {
+    close();
+    dialog.removeEventListener('close', close);
+  }
+}
+actions.recognize = () =>
+  modal(
+    '听歌识曲',
+    `<div class="welcome">${icon('wave')}<p>采集 8 秒音频，在本机提取指纹后提交网易云匹配。音频不保存。选择系统声音时请勾选共享音频。</p><div class="row">${pill('listen', '麦克风', 'mic', 'mic', 'primary')}${navigator.mediaDevices?.getDisplayMedia ? pill('listen', '系统声音', 'system', 'vol') : ''}</div></div>`,
+  );
+actions.listen = async (v) => {
+  try {
+    await recognize(v);
+  } catch (e) {
+    modal('未完成识别', `<p>${esc(e.message)}</p>` + pill('recognize', '重试'));
+  }
+};
+
+function selectSetting(k, title, values) {
+  return `<label class="setting"><span>${esc(title)}</span><select data-pref="${k}">${Object.entries(values)
+    .map(
+      ([v, t]) =>
+        `<option value="${esc(v)}" ${String(prefs[k]) === v ? 'selected' : ''}>${esc(t)}</option>`,
+    )
+    .join('')}</select></label>`;
+}
+function toggleSetting(k, title) {
+  return `<label class="setting"><span>${esc(title)}</span><input type="checkbox" data-pref="${k}" ${prefs[k] ? 'checked' : ''}></label>`;
+}
+function slider(k, title, min, max, step = 1) {
+  return `<label class="setting"><span>${esc(title)}</span><input type="range" min="${min}" max="${max}" step="${step}" data-pref="${k}" value="${prefs[k]}"><output>${prefs[k]}</output></label>`;
+}
+function lyricSettings() {
+  return (
+    selectSetting('style', '歌词样式', {
+      apple: '流动歌词',
+      eva: 'EVA',
+      pv: '文字 PV',
+      skyline: '天际歌词',
+    }) +
+    selectSetting('lift', '逐字抬升', { word: '按词', char: '按字', off: '关闭' }) +
+    toggleSetting('word', '逐字高亮与长音膨胀') +
+    toggleSetting('glow', '逐字辉光') +
+    toggleSetting('translate', '译文') +
+    toggleSetting('roma', '罗马音') +
+    toggleSetting('systemLyrics', '窗口标题与系统播放信息显示歌词') +
+    toggleSetting('notifyLyrics', 'Windows 歌词通知（需系统支持）') +
+    slider('lyricSize', '字号', 18, 52) +
+    slider('offset', '提前量（毫秒）', -4000, 4000, 50) +
+    slider('opacity', '桌面歌词底色', 0.1, 1, 0.05) +
+    selectSetting('pv', '文字 PV 动效', pvStyles) +
+    slider('pvSpeed', '动画速度', 0.3, 2, 0.1) +
+    slider('pvPower', '动效强度', 0.1, 1.5, 0.1)
+  );
+}
+function equalizer() {
+  return `<div class="tabs">${Object.keys(presets)
+    .map((k) => pill('preset', k, k))
+    .join(
+      '',
+    )}</div><div id="eq">${freq.map((f, i) => `<label><output>${prefs.eq[i]}</output><input type="range" data-eq="${i}" min="-12" max="12" value="${prefs.eq[i]}"><small>${f >= 1000 ? f / 1000 + 'k' : f}</small></label>`).join('')}</div>`;
+}
+function layoutSettings() {
+  const list = [...prefs.home, ...Object.keys(homeLabels).filter((k) => !prefs.home.includes(k))];
+  return (
+    `<h3>主页内容</h3>` +
+    list
+      .map(
+        (k) =>
+          `<div class="setting"><label><input type="checkbox" data-home="${k}" ${prefs.home.includes(k) ? 'checked' : ''}> ${homeLabels[k]}</label>${prefs.home.includes(k) ? pill('raise', '上移', k) : ''}</div>`,
+      )
+      .join('') +
+    `<h3>侧栏与音乐库</h3>` +
+    Object.entries(navItems)
+      .filter(([k]) => k !== 'home')
+      .map(
+        ([k, [i, t]]) =>
+          `<label class="setting">${icon(i)}<span>${t}</span><input type="checkbox" data-nav="${k}" ${prefs.hidden.includes(k) ? '' : 'checked'}></label>`,
+      )
+      .join('')
+  );
+}
+views.settings = async ({ tab = 'general' }) => {
+  const tabs = {
+    general: '通用',
+    play: '播放',
+    eq: '均衡器',
+    lyrics: '歌词',
+    layout: '个性化',
+    providers: '音乐源',
+    about: '关于',
+  };
+  let body = '';
+  if (tab === 'general')
+    body =
+      selectSetting('theme', '外观', { system: '跟随系统', light: '浅色', dark: '深色' }) +
+      selectSetting('source', '搜索音源', sources) +
+      selectSetting('quality', '播放音质', levels) +
+      selectSetting('download', '下载音质', levels) +
+      selectSetting('cache', '自动缓存已授权歌曲', {
+        0: '关闭',
+        1: '首次播放',
+        2: '播放 2 次',
+        3: '播放 3 次',
+        5: '播放 5 次',
+      }) +
+      toggleSetting('sync', '向网易云同步播放记录和听歌时长') +
+      toggleSetting('autoUpdate', '启动时检查更新') +
+      `<div class="setting">音乐目录${pill('open', '打开下载文件夹', 'folder', 'folder')}</div><div class="setting">网易云音乐${pill('account', profile?.nickname || '登录')}${profile ? pill('logout', '退出登录') : ''}</div>`;
+  if (tab === 'play') {
+    let sys = await rpc('volume').catch(() => null);
+    let devices = ((await navigator.mediaDevices?.enumerateDevices().catch(() => [])) || []).filter(
+      (x) => x.kind === 'audiooutput' && x.deviceId,
+    );
+    body =
+      selectSetting('mix', '歌曲过渡', { off: '无', fixed: '固定交叉淡化', smart: '节拍估算与变速混音' }) +
+      slider('fade', '淡化时长（秒）', 1, 12) +
+      slider('speed', '播放速度', 0.5, 2, 0.05) +
+      toggleSetting('similar', '队尾自动播放相似歌曲') +
+      toggleSetting('awake', '播放时保持屏幕常亮') +
+      toggleSetting('blur', '流动封面背景') +
+      toggleSetting('beat', '随低频变化的暗角') +
+      toggleSetting('pauseDevice', '音频设备变化时暂停') +
+      (sys != null
+        ? `<label class="setting">系统音量<input id="sysvol" type="range" min="0" max="100" value="${Math.round(sys * 100)}"></label>`
+        : '') +
+      (devices.length && AudioContext.prototype.setSinkId
+        ? selectSetting('sink', '音频输出', {
+            '': '系统默认',
+            ...Object.fromEntries(devices.map((x) => [x.deviceId, x.label || x.deviceId.slice(0, 6)])),
+          })
+        : '');
+  }
+  if (tab === 'eq') body = equalizer();
+  if (tab === 'lyrics') body = lyricSettings();
+  if (tab === 'layout') body = layoutSettings();
+  if (tab === 'providers')
+    body =
+      selectSetting('source', '当前搜索音源', sources) +
+      '<p>导入信任的 .meisource 包。第三方音源在独立 Worker 中运行，支持包内音频与内置服务域名。需要原生 SDK 或其他服务的音源可能不可用。</p>' +
+      [...installed]
+        .map(
+          ([key, m]) =>
+            `<div class="setting"><span>${esc(m.name)} · ${esc(m.version)}</span>${pill('removeSource', '移除', key)}</div>`,
+        )
+        .join('') +
+      '<div class="row actions">' +
+      pill('installSource', '导入音乐源', '', 'plus', 'primary') +
+      '</div>';
+  if (tab === 'about')
+    body = `<div class="welcome"><img src="logo.png"><h2>Kotobuki ${esc(version)}</h2><p>基于 MeloX 的 Windows 独立移植版 · GPLv3<br>非官方网易云音乐客户端</p><div class="row">${pill('open', '项目源码', 'source')}${pill('open', '上游 MeloX', 'upstream')}${pill('update', '检查更新')}${pill('open', '更新日志', 'releases')}${pill('notices', '开源许可')}</div></div><h3>键盘快捷键</h3><p>空格 播放或暂停　← / → 快进与后退　Ctrl + ← / → 切歌<br>↑ / ↓ 音量　L 歌词　Q 队列　M 迷你模式　F 沉浸模式　Ctrl + F 搜索</p><small>网易云音乐服务和曲目授权由服务方提供。音频指纹来自 @neteaseapireborn/api，音乐源、许可证与署名详见源码。</small>`;
+  return heading('设置') + tabset(tabs, tab, 'settingTab') + `<div class="settings">${body}</div>`;
+};
+function updateEQ() {
+  if (ctx) eq.forEach((n, i) => n.gain.setTargetAtTime(prefs.eq[i], ctx.currentTime, 0.015));
+  persist();
+}
+function settingsChange(e) {
+  const el = e.target,
+    { pref, nav: section, home, eq: band } = el.dataset;
+  if (band != null) {
+    prefs.eq[+band] = +el.value;
+    el.previousElementSibling.textContent = el.value;
+    return updateEQ();
+  }
+  if (el.id === 'sysvol') {
+    rpc('volume', { value: el.value / 100 }).catch(problem);
+    return;
+  }
+  if (home) {
+    prefs.home = el.checked ? [...prefs.home, home] : prefs.home.filter((k) => k !== home);
+    render(route);
+  } else if (section) {
+    prefs.hidden = el.checked ? prefs.hidden.filter((k) => k !== section) : [...prefs.hidden, section];
+    nav();
+  } else if (pref) {
+    prefs[pref] =
+      el.type === 'checkbox' ? el.checked : typeof defaults[pref] === 'number' ? +el.value : el.value;
+    if (el.type === 'range') el.nextElementSibling.textContent = el.value;
+    if (pref === 'speed') audio.playbackRate = prefs.speed;
+    if (pref === 'notifyLyrics' && el.checked) {
+      const deny = () => {
+        prefs.notifyLyrics = false;
+        el.checked = false;
+        persist();
+        toast('当前环境未允许歌词通知');
+      };
+      if (!('Notification' in window)) deny();
+      else
+        Notification.requestPermission()
+          .then((r) => {
+            if (r !== 'granted') deny();
+          })
+          .catch(deny);
+    }
+    if (pref === 'sink' && ctx) ctx.setSinkId(el.value).catch(problem);
+    applyTheme();
+    redrawLines();
+    barState();
+  } else return;
+  persist();
+}
+document.addEventListener('input', settingsChange);
+async function checkUpdate(manual) {
+  const d = await rpc('updates');
+  if (d.tag && d.tag.replace(/^v/, '') !== version)
+    modal('发现新版本 ' + d.tag, `<p>${esc(d.notes)}</p>` + pill('open', '查看版本', 'releases'));
+  else if (manual) toast('已是最新版本');
+}
+Object.assign(actions, {
+  settingTab: (tab) => go('settings', { tab }, true),
+  update: () => checkUpdate(true),
+  preset: (k) => {
+    prefs.eq = presets[k].slice();
+    updateEQ();
+    render(route);
+  },
+  raise: (k) => {
+    let i = prefs.home.indexOf(k);
+    if (i > 0) {
+      prefs.home.splice(i, 1);
+      prefs.home.splice(i - 1, 0, k);
+      persist();
+      render(route);
+    }
+  },
+});
+boot().catch((e) => {
+  page.innerHTML = fail(e);
+  problem(e);
+});
+
+let orderedLists = [];
+function renderPlaylistOrder() {
+  modal(
+    '调整歌单顺序',
+    orderedLists
+      .map(
+        (t, i) =>
+          `<div class="setting"><span>${esc(t.name)}</span>${i > 1 ? pill('moveList', '上移', i) : ''}</div>`,
+      )
+      .join('') + pill('saveListOrder', '同步到云端', '', 'check', 'primary'),
+  );
+}
+actions.sortLists = () => {
+  orderedLists = accountLists.slice();
+  renderPlaylistOrder();
+};
+actions.moveList = (i) => {
+  i = +i;
+  if (i <= 1) return;
+  let scroll = dialog.scrollTop;
+  orderedLists.splice(i - 1, 0, ...orderedLists.splice(i, 1));
+  renderPlaylistOrder();
+  dialog.scrollTop = scroll;
+};
+actions.saveListOrder = async () => {
+  requireLogin();
+  let uid = profile.userId,
+    ids = orderedLists.map((t) => t.id);
+  const verify = async () => (await allPlaylists(uid)).playlist.map((t) => t.id).join();
+  const before = accountLists.map((t) => t.id).join();
+  if ((await verify()) !== before) throw Error('云端歌单已变化，请刷新后再试');
+  if (ids.join() !== before) {
+    let data = { ids: JSON.stringify(ids) };
+    try {
+      await api('playlist/order/update', data, 'w');
+    } catch (e) {
+      let now = await verify();
+      if (now === before) await api('playlist/order/update', data, 'e');
+      else if (now !== ids.join()) throw e;
+    }
+  }
+  dialog.close();
+  await render(route);
+  toast('已更新歌单顺序');
+};
+
+actions.installSource = async () => {
+  const entry = await rpc('installSource');
+  if (entry) {
+    registerSource(entry);
+    prefs.source = entry.key;
+    persist();
+    render(route);
+    toast('音源已导入');
+  }
+};
+actions.removeSource = async (key) => {
+  if (!installed.has(key) || !confirm('确定从本机移除此音源？')) return;
+  await rpc('removeSource', { id: key });
+  installed.delete(key);
+  delete sources[key];
+  if (prefs.source === key) prefs.source = 'netease';
+  persist();
+  render(route);
+};
+
+actions.notices = async () => {
+  let text = await (await fetch('notices.txt')).text();
+  modal(
+    '开源许可',
+    `<pre style="user-select:text;white-space:pre-wrap;overflow-wrap:anywhere">${esc(text)}</pre>`,
+    true,
+  );
+};

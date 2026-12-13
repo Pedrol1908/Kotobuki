@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Kotobuki · MeloX</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="icon" href="logo.png" />
+  </head>
+  <body>
+    <div id="shell">
+      <aside>
+        <div class="brand">
+          <img src="logo.png" />
+          <div>Kotobuki<small>MELOX · WINDOWS</small></div>
+        </div>
+        <form id="search">
+          <span data-icon="search"></span
+          ><input id="query" autocomplete="off" placeholder="搜索音乐" aria-label="搜索音乐" /><button
+            type="button"
+            data-a="recognize"
+            data-icon="mic"
+            title="听歌识曲"
+          ></button>
+        </form>
+        <nav></nav>
+        <div id="me"></div>
+      </aside>
+      <div id="work">
+        <main><div id="page"></div></main>
+        <article id="panel" hidden></article>
+      </div>
+    </div>
+    <section id="immersive" hidden>
+      <div id="backdrop"></div>
+      <div id="artwork"></div>
+      <div id="fullLines"></div>
+      <div id="floatButtons"></div>
+    </section>
+    <footer></footer>
+    <div id="suggest" hidden></div>
+    <div id="pop" hidden></div>
+    <dialog><div id="modal"></div></dialog>
+    <div id="toast" role="status" hidden></div>
+    <script src="app.js"></script>
+    <script src="player.js"></script>
+    <script src="catalog.js"></script>
+    <script src="social.js"></script>
+  </body>
+</html>

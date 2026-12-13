@@ -19,3 +19,6 @@ vendor/QRCode/build/
 
 vendor/AudioStreaming/.build/
 vendor/AudioStreaming/.swiftpm/
+
+/Windows/target/
+/Windows/tests/results/

@@ -1,14 +1,7 @@
 name: Build MeloX release artifacts / 构建 MeloX 发版产物
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - "v*"
-  pull_request:
-    branches:
-      - main
+  # Kotobuki publishes Windows binaries. Keep Apple's builds available on demand.
   workflow_dispatch:
 
 permissions:

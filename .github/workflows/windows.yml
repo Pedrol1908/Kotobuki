@@ -1,0 +1,43 @@
+name: Windows x64
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Windows
+        shell: pwsh
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v6
+      - name: Rust and binutils
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy
+          if ($LASTEXITCODE) { exit 1 }
+          if (Test-Path C:\mingw64\bin\windres.exe) { 'C:\mingw64\bin' >> $env:GITHUB_PATH }
+          elseif (Test-Path C:\msys64\mingw64\bin\windres.exe) { 'C:\msys64\mingw64\bin' >> $env:GITHUB_PATH }
+          elseif (-not (Get-Command windres -ErrorAction SilentlyContinue)) { choco install mingw --no-progress -y }
+      - name: Check code
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE) { exit 1 }
+          cargo clippy --locked --release --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit 1 }
+          foreach ($file in Get-ChildItem ui,tests -Filter *.js) {
+            node --check $file.FullName
+            if ($LASTEXITCODE) { exit 1 }
+          }
+      - name: Test and package
+        run: ./build.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Kotobuki-Windows-x64
+          path: Windows/target/dist
+          if-no-files-found: error
