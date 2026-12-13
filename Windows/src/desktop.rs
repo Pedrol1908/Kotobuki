@@ -13,12 +13,19 @@ use windows::{
     core::{s, w, Interface, HRESULT, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::*,
+        Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        },
         Media::Audio::{Endpoints::IAudioEndpointVolume, *},
         System::{Com::*, LibraryLoader::*, Power::*},
-        UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::ReleaseCapture, Shell::*, WindowsAndMessaging::*},
     },
 };
 
+// Each window has its own GUI thread. Only the main and hidden layout-test
+// windows extend WebView2 into the title bar. Login stays native.
+thread_local! {static CUSTOM_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }}
+thread_local! {static MINI_ACTIVE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)}}
 thread_local! {static CONTROLLER:RefCell<Option<ICoreWebView2Controller>>=const{RefCell::new(None)}}
 thread_local! {static CLOSING:std::cell::Cell<u8>=const{std::cell::Cell::new(0)}}
 // One timer per window. Retarget from the current bounds on a rapid M/M
@@ -81,9 +88,59 @@ unsafe fn advance_mini(hwnd: HWND) {
     }
 }
 
+// DesktopMainWindowConfiguration expands to the right, then shifts left
+// only if the inspector would otherwise land outside the monitor work area.
+fn inspector_frame(rect: RECT, work: RECT, panel: i32) -> RECT {
+    let width = rect.right - rect.left;
+    let expanded = (width + panel).min(width.max(work.right - work.left));
+    let left = rect.left.min(work.right - expanded).max(work.left);
+    RECT {
+        left,
+        right: left + expanded,
+        ..rect
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inspector_stays_inside_monitor() {
+        let work = RECT {
+            left: -1800,
+            right: 0,
+            top: 0,
+            bottom: 900,
+        };
+        let old = RECT {
+            left: -1050,
+            right: -70,
+            top: 100,
+            bottom: 692,
+        };
+        assert_eq!(
+            inspector_frame(old, work, 258),
+            RECT {
+                left: -1238,
+                right: 0,
+                ..old
+            }
+        );
+        assert_eq!(inspector_frame(work, work, 258), work);
+        let left = RECT {
+            left: -1800,
+            right: -820,
+            ..old
+        };
+        assert_eq!(
+            inspector_frame(left, work, 258),
+            RECT {
+                right: -562,
+                ..left
+            }
+        );
+    }
+
     #[test]
     fn mini_window_restores_exact_bounds() {
         let big = RECT {
@@ -116,6 +173,33 @@ unsafe fn resize(hwnd: HWND) {
 }
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
+        WM_GETMINMAXINFO
+            if CUSTOM_FRAME.get() && !MINI_ACTIVE.get() && MINI.with_borrow(Option::is_none) =>
+        {
+            // Keep manual resizes usable on desktops smaller than the Mac baseline.
+            let dpi = GetDpiForWindow(hwnd) as f64 / 96.;
+            let limits = &mut *(l.0 as *mut MINMAXINFO);
+            limits.ptMinTrackSize = POINT {
+                x: (380. * dpi).round() as i32,
+                y: (540. * dpi).round() as i32,
+            };
+            LRESULT(0)
+        }
+        WM_NCCALCSIZE if CUSTOM_FRAME.get() => {
+            if IsZoomed(hwnd).as_bool() && l.0 != 0 {
+                let mut info = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info)
+                    .as_bool()
+                {
+                    // The first member of NCCALCSIZE_PARAMS is the proposed RECT.
+                    *(l.0 as *mut RECT) = info.rcWork;
+                }
+            }
+            LRESULT(0)
+        }
         WM_SIZE => {
             resize(hwnd);
             LRESULT(0)
@@ -313,6 +397,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             ..Default::default()
         };
         RegisterClassW(&wc);
+        CUSTOM_FRAME.set(matches!(kind, Kind::Main | Kind::Test));
         let lyric = kind == Kind::Lyrics;
         let scale = GetDpiForSystem() as f32 / 96.;
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
@@ -321,10 +406,14 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
         } else if kind == Kind::Login {
             (960., 700.)
         } else {
-            (1240., 828.)
+            (1272., 600.)
         };
         let (width, height) = ((width * scale) as i32, (height * scale) as i32);
-        let (width, height) = (width.min(sw - 40), height.min(sh - 90));
+        let (width, height) = if kind == Kind::Test {
+            ((980. * scale).round() as i32, (592. * scale).round() as i32)
+        } else {
+            (width.min(sw - 40), height.min(sh - 90))
+        };
         let hwnd = CreateWindowExW(
             if lyric {
                 WS_EX_TOPMOST
@@ -357,6 +446,11 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
         ctrl.SetIsVisible(true)?;
         let view = ctrl.CoreWebView2()?;
         let settings = view.Settings()?;
+        if CUSTOM_FRAME.get() {
+            if let Ok(extended) = settings.cast::<ICoreWebView2Settings9>() {
+                let _ = extended.SetIsNonClientRegionSupportEnabled(true);
+            }
+        }
         settings.SetAreDevToolsEnabled(false)?;
         settings.SetAreDefaultContextMenusEnabled(false)?;
         let mut token = 0;
@@ -392,6 +486,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             let mut normal = RECT::default();
             let mut mini = false;
             let mut maximized = None;
+            let mut inspector_adjustment: Option<(i32, i32)> = None;
             view.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |sender, arg| {
                     let Some(a) = arg else { return Ok(()) };
@@ -403,7 +498,126 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                     a.TryGetWebMessageAsString(&mut p)?;
                     let cmd = take_pwstr(p);
                     match cmd.as_str() {
-                        "home" | "player" | "results" | "library" if kind == Kind::Test => {
+                        "minimize" | "zoom" if kind == Kind::Main => {
+                            let op = if cmd == "minimize" {
+                                SW_MINIMIZE
+                            } else if IsZoomed(hwnd).as_bool() {
+                                SW_RESTORE
+                            } else {
+                                SW_MAXIMIZE
+                            };
+                            let _ = ShowWindow(hwnd, op);
+                        }
+                        "move-window" | "edge-n" | "edge-s" | "edge-e" | "edge-w" | "edge-nw"
+                        | "edge-ne" | "edge-sw" | "edge-se"
+                            if kind == Kind::Main =>
+                        {
+                            let hit = match cmd.as_str() {
+                                "edge-n" => HTTOP,
+                                "edge-s" => HTBOTTOM,
+                                "edge-e" => HTRIGHT,
+                                "edge-w" => HTLEFT,
+                                "edge-nw" => HTTOPLEFT,
+                                "edge-ne" => HTTOPRIGHT,
+                                "edge-sw" => HTBOTTOMLEFT,
+                                "edge-se" => HTBOTTOMRIGHT,
+                                _ => HTCAPTION,
+                            };
+                            if hit == HTCAPTION || (!mini && !IsZoomed(hwnd).as_bool()) {
+                                let mut pt = POINT::default();
+                                GetCursorPos(&mut pt)?;
+                                let _ = ReleaseCapture();
+                                let xy =
+                                    ((pt.x as u16 as u32) | ((pt.y as u16 as u32) << 16)) as isize;
+                                PostMessageW(
+                                    Some(hwnd),
+                                    WM_NCLBUTTONDOWN,
+                                    WPARAM(hit as usize),
+                                    LPARAM(xy),
+                                )?;
+                            }
+                        }
+                        "inspector-open" | "inspector-close"
+                            if matches!(kind, Kind::Main | Kind::Test) && !mini =>
+                        {
+                            let show = cmd == "inspector-open";
+                            if !IsZoomed(hwnd).as_bool()
+                                && !IsIconic(hwnd).as_bool()
+                                && show != inspector_adjustment.is_some()
+                            {
+                                let mut r = RECT::default();
+                                GetWindowRect(hwnd, &mut r)?;
+                                let dpi = GetDpiForWindow(hwnd) as f64 / 96.;
+                                let mut info = MONITORINFO {
+                                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                                    ..Default::default()
+                                };
+                                if !GetMonitorInfoW(
+                                    MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                                    &mut info,
+                                )
+                                .as_bool()
+                                {
+                                    return Ok(());
+                                }
+                                let work = info.rcWork;
+                                let width = r.right - r.left;
+                                let (left, w, adjustment) = if let Some((dx, dw)) =
+                                    inspector_adjustment
+                                {
+                                    let min_width =
+                                        ((980. * dpi).round() as i32).min(work.right - work.left);
+                                    let w = (width - dw).max(min_width.min(width));
+                                    ((r.left - dx).min(work.right - w).max(work.left), w, None)
+                                } else {
+                                    let expanded =
+                                        inspector_frame(r, work, (258. * dpi).round() as i32);
+                                    let w = expanded.right - expanded.left;
+                                    (expanded.left, w, Some((expanded.left - r.left, w - width)))
+                                };
+                                SetWindowPos(
+                                    hwnd,
+                                    None,
+                                    left,
+                                    r.top,
+                                    w,
+                                    r.bottom - r.top,
+                                    SWP_NOZORDER | SWP_NOACTIVATE,
+                                )?;
+                                inspector_adjustment = adjustment;
+                            } else if !show {
+                                inspector_adjustment = None;
+                            }
+                        }
+                        "size-ref" | "size-tall" | "size-wide" | "size-main" | "size-narrow"
+                        | "size-short" | "size-large"
+                            if kind == Kind::Test =>
+                        {
+                            let (w, h) = match cmd.as_str() {
+                                "size-short" => (980., 540.),
+                                "size-large" => (1440., 900.),
+                                "size-tall" => (980., 678.),
+                                "size-wide" => (1238., 678.),
+                                "size-main" => (1272., 600.),
+                                "size-narrow" => (620., 710.),
+                                _ => (980., 592.),
+                            };
+                            SetWindowPos(
+                                hwnd,
+                                None,
+                                0,
+                                0,
+                                (w * scale).round() as i32,
+                                (h * scale).round() as i32,
+                                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                            )?;
+                        }
+                        "home" | "player" | "results" | "library" | "queue" | "playlist"
+                        | "inspector" | "account" | "narrow" | "wide" | "miniature"
+                        | "playing-home" | "onboarding" | "settings" | "light" | "large-player"
+                        | "discovery" | "mini-art" | "mini-queue" | "mini-lyrics"
+                            if kind == Kind::Test =>
+                        {
                             if let Some(sender) = sender {
                                 let stream = SHCreateStreamOnFileEx(
                                     &HSTRING::from(folder.join(format!("{cmd}.png")).as_os_str()),
@@ -434,11 +648,28 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                                 }
                             });
                         }
-                        "mini" | "mini-instant" if matches!(kind, Kind::Main | Kind::Test) => {
+                        "mini"
+                        | "mini-instant"
+                        | "mini-large"
+                        | "mini-large-instant"
+                        | "compact"
+                        | "compact-instant"
+                        | "compact-large"
+                        | "compact-large-instant"
+                        | "compact-panel"
+                        | "compact-panel-instant"
+                        | "compact-large-panel"
+                        | "compact-large-panel-instant"
+                            if matches!(kind, Kind::Main | Kind::Test) =>
+                        {
+                            let updating = cmd.starts_with("compact");
+                            if updating && !mini {
+                                return Ok(());
+                            }
                             let mut from = RECT::default();
                             GetWindowRect(hwnd, &mut from)?;
-                            let enter = !mini;
-                            if enter && MINI.with_borrow(Option::is_none) {
+                            let enter = updating || !mini;
+                            if enter && !updating && MINI.with_borrow(Option::is_none) {
                                 normal = from;
                                 maximized = None;
                                 if IsZoomed(hwnd).as_bool() {
@@ -452,12 +683,34 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                                 }
                             }
                             let dpi = GetDpiForWindow(hwnd) as f64 / 96.;
+                            MINI_ACTIVE.set(enter);
                             let to = if enter {
+                                let base = if updating { from } else { normal };
+                                let mut info = MONITORINFO {
+                                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                                    ..Default::default()
+                                };
+                                let width = (320. * dpi).round() as i32;
+                                let bar = if cmd.contains("large") { 320. } else { 145. };
+                                let panel = if cmd.contains("panel") { 600. } else { 0. };
+                                let mut height = ((bar + panel) * dpi).round() as i32;
+                                let (mut left, mut top) = (base.left, base.top);
+                                if GetMonitorInfoW(
+                                    MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                                    &mut info,
+                                )
+                                .as_bool()
+                                {
+                                    let work = info.rcWork;
+                                    height = height.min(work.bottom - work.top);
+                                    left = left.min(work.right - width).max(work.left);
+                                    top = top.min(work.bottom - height).max(work.top);
+                                }
                                 RECT {
-                                    left: normal.left,
-                                    top: normal.top,
-                                    right: normal.left + (485. * dpi).round() as i32,
-                                    bottom: normal.top + (138. * dpi).round() as i32,
+                                    left,
+                                    top,
+                                    right: left + width,
+                                    bottom: top + height,
                                 }
                             } else {
                                 normal
@@ -471,14 +724,15 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                                 0,
                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                             )?;
-                            let animate = cmd == "mini" && SetTimer(Some(hwnd), 9, 15, None) != 0;
+                            let animate = !cmd.ends_with("-instant")
+                                && SetTimer(Some(hwnd), 9, 15, None) != 0;
                             MINI.set(Some(MiniTransition {
                                 from,
                                 to,
                                 started: Instant::now(),
                                 seconds: if !animate {
                                     0.
-                                } else if enter {
+                                } else if enter && !cmd.contains("large") {
                                     0.32
                                 } else {
                                     0.36
@@ -486,7 +740,9 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                                 restore: if enter { None } else { maximized },
                             }));
                             if let Some(v) = sender {
-                                let _ = v.PostWebMessageAsString(if enter {
+                                let _ = v.PostWebMessageAsString(if updating {
+                                    w!("mini-adjust")
+                                } else if enter {
                                     w!("mini-enter")
                                 } else {
                                     w!("mini-exit")

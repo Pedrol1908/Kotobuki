@@ -39,17 +39,28 @@ async function signedIn() {
   await loadAccount();
   if (dialog.open) dialog.close();
   toast(`已登录 ${profile.nickname}`);
+  refreshSettings();
   render(route);
 }
 async function account() {
   if (profile) {
-    dialog.close();
-    return go('profile', { id: profile.userId });
+    const link = (title, target) =>
+      `<button data-a="accountLink" data-v="${target}">${title}${icon('nextPage')}</button>`;
+    modal(
+      '账户',
+      `<div class="accountItems">${link('私信', 'messages')}${link('音乐云盘', 'cloud')}${link('下载', 'downloads')}</div>
+      <div class="accountItems">${link('账户设置', 'settings')}</div>
+      <div class="accountItems"><button class="signOut" data-a="logout">退出登录<span>${esc(profile.nickname)}</span></button></div>
+      <div class="accountDone">${pill('dismiss', '完成', '', '', 'primary')}</div>`,
+    );
+    dialog.classList.add('accountSheet');
+    return;
   }
   const m = modal(
     '登录网易云音乐',
     `<div class="welcome"><div id="qr">${loading}</div><p id="qrText">使用网易云音乐 App 扫码确认</p><div class="row">${pill('account', '刷新二维码')}${pill('webLogin', '官方网页登录', '', '', 'primary')}</div><small>登录会话使用 Windows 当前用户密钥加密保存在本机。</small></div>`,
   );
+  dialog.classList.add('loginSheet');
   try {
     const d = await rpc('qr');
     if (!dialog.open || modalId !== m) return;
@@ -116,9 +127,14 @@ async function subscribe() {
   await api(`${type}/${sub ? 'un' : ''}${op}`, params, kind === 'playlist' ? 'e' : 'w');
   entry.sub = !sub;
   toast(sub ? '已取消' : '操作成功');
-  if (entry === detailData)
-    $('[data-a=subscribe]').textContent =
-      (entry.sub ? '取消' : '') + ({ artist: '关注', podcast: '订阅' }[kind] || '收藏');
+  const button = $('[data-a=subscribe]');
+  if (entry === detailData && button) {
+    const title = (entry.sub ? '取消' : '') + ({ artist: '关注', podcast: '订阅' }[kind] || '收藏');
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.classList.toggle('on', entry.sub);
+    if (!$('svg', button)) button.textContent = title;
+  }
   refreshLibrary().catch(problem);
 }
 async function modifyList(id, pid, op) {
@@ -148,6 +164,10 @@ function textInput(id, placeholder, area = false) {
 }
 Object.assign(actions, {
   account,
+  accountLink: (routeName) => {
+    dialog.close();
+    return go(routeName);
+  },
   webLogin,
   like,
   subscribe,
@@ -155,6 +175,7 @@ Object.assign(actions, {
   logout: async () => {
     if (!confirm('确定退出登录并清除本机保存的会话？')) return;
     await rpc('logout');
+    if (dialog.open) dialog.close();
     profile = null;
     liked.clear();
     accountLists = [];
@@ -560,7 +581,61 @@ async function fingerprint(samples) {
     }),
   ]);
 }
+const recognitionOptions = { 3: '3 秒', 6: '6 秒', 9: '9 秒' };
+function onboarding(value = '0') {
+  if (value === 'start' || value === 'login') {
+    prefs.intro = true;
+    persist();
+    if (value === 'login') return account();
+    dialog.close();
+    return;
+  }
+  const step = +value;
+  const title = ['欢迎', '设置 MeloX', '网易云音乐账户'][step];
+  const logo = (image, name) => `<div>${icon(image)}<b>${name}</b></div>`;
+  let content;
+  if (step === 0)
+    content = `<img src="logo.png" alt=""><div><h1>MeloX</h1><p>为 Windows 独立构建的网易云音乐播放器</p></div>
+  <div class="introFeatures">${logo('list', '完整资料库')}${logo('lyrics', '动态歌词')}${logo('cloud', '下载与云盘')}</div>
+  <small>MeloX 是非官方第三方客户端，与网易云音乐及其关联公司不存在隶属、合作或授权关系。</small>`;
+  else if (step === 1)
+    content = `<div class="introForm">
+    <h3>外观</h3>
+    <div class="tabs">${Object.entries({ system: '跟随系统', light: '浅色', dark: '深色' })
+      .map(([key, name]) => pill('introTheme', name, key, '', prefs.theme === key ? 'chosen' : ''))
+      .join('')}</div>
+    <h3>播放</h3><div class="settings">${selectSetting('quality', '播放音质', levels)}${toggleSetting('shrink', '暂停时缩小封面')}${toggleSetting('beat', '节拍暗角')}</div>
+    <h3>听歌识曲</h3><div class="settings">${selectSetting('recognitionSeconds', '默认时长', recognitionOptions)}</div>
+    <small>听歌识曲只会发送在这台电脑上生成的音频指纹。</small>
+  </div>`;
+  else
+    content = `<div class="introUser">${profile ? img(profile.avatarUrl, 224) : icon('user')}
+    <h2>${esc(profile?.nickname || '连接网易云音乐')}</h2>
+    <p>${profile ? '已登录' : '登录后即可同步喜欢的音乐、歌单、播客、云盘、播放历史、私信和一起听。登录不是使用 MeloX 的必要条件。'}</p>
+    </div><div class="benefits">${logo('radio', '直接连接网易云音乐原始接口')}${logo('folder', '登录 Cookie 仅保存在本机')}${logo('mini', '手机端与桌面端界面和设置相互独立')}</div>`;
+  const button = (v, label, active = false) => pill('onboarding', label, v, '', active ? 'primary' : '');
+  modal(
+    title,
+    `<div class="introBody">${content}</div><div class="introActions">
+  ${step ? button(step - 1, '返回') : ''}<span></span>
+  ${step < 2 ? button(step + 1, '继续', true) : profile ? button('start', '开始使用 MeloX', true) : button('start', '稍后登录') + button('login', '登录网易云音乐', true)}</div>`,
+  );
+  dialog.classList.add('onboarding');
+  $('.modalHead', dialog).insertAdjacentHTML(
+    'beforeend',
+    [0, 1, 2].map((i) => `<i class="${i === step ? 'selected' : ''}"></i>`).join(''),
+  );
+  motion.animate($('.introBody', dialog), 'step', [{ opacity: 0 }, { opacity: 1 }], 220);
+}
+actions.onboarding = onboarding;
+actions.introTheme = (key, b) => {
+  prefs.theme = key;
+  applyTheme();
+  for (const item of $$('button', b.parentElement)) item.classList.toggle('chosen', b === item);
+  persist();
+};
 async function recognize(method) {
+  const seconds = recognitionTime();
   const system = method === 'system';
   const stream = system
     ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
@@ -579,7 +654,7 @@ async function recognize(method) {
       '正在听歌识曲',
       '<div class="welcome"><div class="pulse">' +
         icon('wave') +
-        '</div><p id="recordTime">采集 8 秒音频…</p>' +
+        `</div><p id="recordTime">采集 ${seconds} 秒音频…</p>` +
         pill('dismiss', '取消') +
         '</div>',
     );
@@ -591,7 +666,7 @@ async function recognize(method) {
       rec.onerror = () => rej(Error('录音失败'));
     });
     rec.start();
-    for (let i = 8; i > 0 && dialog.open && modalId === m; i--) {
+    for (let i = seconds; i > 0 && dialog.open && modalId === m; i--) {
       $('#recordTime').textContent = `聆听中 · ${i} 秒`;
       await wait(1000);
     }
@@ -599,7 +674,7 @@ async function recognize(method) {
     await stop;
     if (modalId !== m || !dialog.open) return;
     $('#recordTime').textContent = '正在匹配曲库…';
-    const offline = new OfflineAudioContext(1, 64000, 8000);
+    const offline = new OfflineAudioContext(1, seconds * 8000, 8000);
     const buffer = await offline.decodeAudioData(await new Blob(chunks).arrayBuffer());
     const source = offline.createBufferSource();
     source.buffer = buffer;
@@ -607,7 +682,7 @@ async function recognize(method) {
     source.start();
     let fp = await fingerprint((await offline.startRendering()).getChannelData(0));
     if (modalId !== m) return;
-    let d = await rpc('match', { fp, duration: '8' });
+    let d = await rpc('match', { fp, duration: String(seconds) });
     if (modalId !== m) return;
     const result = (d.data?.result || []).map((x) => x.song).filter(Boolean);
     modal(
@@ -622,10 +697,11 @@ async function recognize(method) {
     dialog.removeEventListener('close', close);
   }
 }
+const recognitionTime = () => ([3, 6, 9].includes(prefs.recognitionSeconds) ? prefs.recognitionSeconds : 6);
 actions.recognize = () =>
   modal(
     '听歌识曲',
-    `<div class="welcome">${icon('wave')}<p>采集 8 秒音频，在本机提取指纹后提交网易云匹配。音频不保存。选择系统声音时请勾选共享音频。</p><div class="row">${pill('listen', '麦克风', 'mic', 'mic', 'primary')}${navigator.mediaDevices?.getDisplayMedia ? pill('listen', '系统声音', 'system', 'vol') : ''}</div></div>`,
+    `<div class="welcome">${icon('wave')}<p>采集 ${recognitionTime()} 秒音频，在本机提取指纹后提交网易云匹配。音频不保存。选择系统声音时请勾选共享音频。</p><div class="row">${pill('listen', '麦克风', 'mic', 'mic', 'primary')}${navigator.mediaDevices?.getDisplayMedia ? pill('listen', '系统声音', 'system', 'vol') : ''}</div></div>`,
   );
 actions.listen = async (v) => {
   try {
@@ -698,22 +774,73 @@ function layoutSettings() {
       .join('')
   );
 }
-views.settings = async ({ tab = 'general' }) => {
-  const tabs = {
-    general: '通用',
-    play: '播放',
-    eq: '均衡器',
-    lyrics: '歌词',
-    layout: '个性化',
-    providers: '音乐源',
-    about: '关于',
-  };
+const preferences = $('#preferences');
+let settingsToken = 0;
+const settingsTabs = {
+  general: '通用',
+  layout: '功能',
+  providers: '音乐源',
+  play: '播放',
+  files: '文件',
+  advanced: '高级',
+};
+const settingsHeights = { general: 570, layout: 480, providers: 480, play: 620, files: 620, advanced: 600 };
+async function openSettings(tab = 'general') {
+  const token = ++settingsToken;
+  const primary = ['lyrics', 'eq'].includes(tab) ? 'play' : tab;
+  const body = await settingsContent(tab);
+  if (token !== settingsToken) return;
+  if (tab === 'about') return modal('关于 Kotobuki', body, true);
+  preferences.dataset.tab = tab;
+  preferences.style.setProperty('--dialog-height', settingsHeights[primary] + 'px');
+  if (preferences.contains($('#toast'))) document.body.append($('#toast'));
+  preferences.innerHTML = `
+    ${tabset(settingsTabs, primary, 'settingTab')}
+    <div class="settingsScroll">
+    ${primary === 'play' ? tabset({ play: '播放', lyrics: '歌词', eq: '均衡器' }, tab, 'settingTab') : ''}
+    <div class="settings">${body}</div></div>
+    <div class="settingsActions">
+    ${pill('settingTab', '?', 'about')}${pill('restoreDefaults', '恢复默认设置…')}
+    <span></span>${pill('closeSettings', '取消')}${pill('closeSettings', '好', '', '', 'primary')}</div>`;
+  if (!preferences.open) preferences.showModal();
+  else
+    motion.animate($('.settingsScroll', preferences), 'settings-page', [{ opacity: 0 }, { opacity: 1 }], 220);
+}
+function refreshSettings() {
+  if (preferences.open) return openSettings(preferences.dataset.tab);
+}
+actions.closeSettings = () => preferences.close();
+actions.restoreDefaults = async () => {
+  if (!confirm('恢复播放、歌词和外观偏好？音乐库、账户、历史和下载将保留。')) return;
+  const { intro, source, hidden, home, sync, autoUpdate } = prefs;
+  prefs = { ...structuredClone(defaults), intro, source, hidden, home, sync, autoUpdate };
+  audio.playbackRate = prefs.speed;
+  volume(prefs.volume);
+  updateEQ();
+  applyTheme();
+  renderBar();
+  redrawLines();
+  await refreshSettings();
+};
+preferences.addEventListener('close', () => {
+  if (preferences.open) return;
+  settingsToken++;
+  if (preferences.contains($('#toast'))) document.body.append($('#toast'));
+  preferences.replaceChildren();
+  if (route.name === 'home' || route.name === 'search') render(route);
+});
+async function settingsContent(tab) {
   let body = '';
   if (tab === 'general')
     body =
       selectSetting('theme', '外观', { system: '跟随系统', light: '浅色', dark: '深色' }) +
       selectSetting('source', '搜索音源', sources) +
       selectSetting('quality', '播放音质', levels) +
+      selectSetting('recognitionSeconds', '听歌识曲默认时长', recognitionOptions) +
+      `<div class="setting">网易云音乐${pill('account', profile?.nickname || '登录')}${profile ? pill('logout', '退出登录') : ''}</div>` +
+      `<div class="setting">使用引导${pill('onboarding', '重新显示使用引导', '0')}</div>`;
+  if (tab === 'files')
+    body =
       selectSetting('download', '下载音质', levels) +
       selectSetting('cache', '自动缓存已授权歌曲', {
         0: '关闭',
@@ -722,9 +849,12 @@ views.settings = async ({ tab = 'general' }) => {
         3: '播放 3 次',
         5: '播放 5 次',
       }) +
+      `<div class="setting">音乐目录${pill('open', '打开下载文件夹', 'folder', 'folder')}</div>`;
+  if (tab === 'advanced')
+    body =
       toggleSetting('sync', '向网易云同步播放记录和听歌时长') +
       toggleSetting('autoUpdate', '启动时检查更新') +
-      `<div class="setting">音乐目录${pill('open', '打开下载文件夹', 'folder', 'folder')}</div><div class="setting">网易云音乐${pill('account', profile?.nickname || '登录')}${profile ? pill('logout', '退出登录') : ''}</div>`;
+      `<div class="setting">Kotobuki ${esc(version)}${pill('update', '检查更新')}${pill('settingTab', '关于', 'about')}</div>`;
   if (tab === 'play') {
     let sys = await rpc('volume').catch(() => null);
     let devices = ((await navigator.mediaDevices?.enumerateDevices().catch(() => [])) || []).filter(
@@ -742,6 +872,7 @@ views.settings = async ({ tab = 'general' }) => {
         light: '流动光影',
         still: '模糊封面',
       }) +
+      toggleSetting('shrink', '暂停时缩小封面') +
       toggleSetting('beat', '随低频变化的暗角') +
       toggleSetting('pauseDevice', '音频设备变化时暂停') +
       (sys != null
@@ -772,8 +903,8 @@ views.settings = async ({ tab = 'general' }) => {
       '</div>';
   if (tab === 'about')
     body = `<div class="welcome"><img src="logo.png"><h2>Kotobuki ${esc(version)}</h2><p>基于 MeloX 的 Windows 独立移植版 · GPLv3<br>非官方网易云音乐客户端</p><div class="row">${pill('open', '项目源码', 'source')}${pill('open', '上游 MeloX', 'upstream')}${pill('update', '检查更新')}${pill('open', '更新日志', 'releases')}${pill('notices', '开源许可')}</div></div><h3>键盘快捷键</h3><p>空格 播放或暂停　← / → 快进与后退　Ctrl + ← / → 切歌<br>↑ / ↓ 音量　L 歌词　Q 队列　M 迷你模式　F 沉浸模式　Ctrl + F 搜索</p><small>网易云音乐服务和曲目授权由服务方提供。音频指纹来自 @neteaseapireborn/api，音乐源、许可证与署名详见源码。</small>`;
-  return heading('设置') + tabset(tabs, tab, 'settingTab') + `<div class="settings">${body}</div>`;
-};
+  return body;
+}
 function updateEQ() {
   if (ctx) eq.forEach((n, i) => n.gain.setTargetAtTime(prefs.eq[i], ctx.currentTime, 0.015));
   persist();
@@ -792,7 +923,7 @@ function settingsChange(e) {
   }
   if (home) {
     prefs.home = el.checked ? [...prefs.home, home] : prefs.home.filter((k) => k !== home);
-    render(route);
+    refreshSettings();
   } else if (section) {
     prefs.hidden = el.checked ? prefs.hidden.filter((k) => k !== section) : [...prefs.hidden, section];
     nav();
@@ -833,12 +964,12 @@ async function checkUpdate(manual) {
   else if (manual) toast('已是最新版本');
 }
 Object.assign(actions, {
-  settingTab: (tab) => go('settings', { tab }, true),
+  settingTab: openSettings,
   update: () => checkUpdate(true),
   preset: (k) => {
     prefs.eq = presets[k].slice();
     updateEQ();
-    render(route);
+    refreshSettings();
   },
   raise: (k) => {
     let i = prefs.home.indexOf(k);
@@ -846,7 +977,7 @@ Object.assign(actions, {
       prefs.home.splice(i, 1);
       prefs.home.splice(i - 1, 0, k);
       persist();
-      render(route);
+      refreshSettings();
     }
   },
 });
@@ -907,7 +1038,7 @@ actions.installSource = async () => {
     registerSource(entry);
     prefs.source = entry.key;
     persist();
-    render(route);
+    refreshSettings();
     toast('音源已导入');
   }
 };
@@ -918,7 +1049,7 @@ actions.removeSource = async (key) => {
   delete sources[key];
   if (prefs.source === key) prefs.source = 'netease';
   persist();
-  render(route);
+  refreshSettings();
 };
 
 actions.notices = async () => {

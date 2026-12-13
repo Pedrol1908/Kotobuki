@@ -60,10 +60,79 @@ function audioGraph() {
   });
   eq.forEach((n, i) => n.connect(eq[i + 1] || output));
 }
+let miniMode = '',
+  openAfterMini = false;
+const isMini = () => document.body.classList.contains('compact');
+function miniSize(adjust = false) {
+  const mode = adjust ? 'compact' : 'mini';
+  const size = prefs.miniLarge ? '-large' : '';
+  const panel = adjust && miniMode ? '-panel' : '';
+  web(mode + size + panel + (motion.reduce.matches ? '-instant' : ''));
+}
+function renderMiniPanel() {
+  const host = $('#miniPanel');
+  const visible = isMini() && !!miniMode;
+  host.hidden = !visible;
+  if (!visible) {
+    host.replaceChildren();
+    return;
+  }
+  if (miniMode === 'queue') {
+    host.innerHTML = queueHTML();
+    const list = $('.queueList', host),
+      currentItem = $('.current', host);
+    if (currentItem) list.scrollTop = currentItem.offsetTop;
+  } else if (!$('.lyricsBody', host)) {
+    host.innerHTML = '<div class="lyricsBody"></div>';
+    redrawLines();
+  }
+}
+function miniTogglePanel(name) {
+  miniMode = miniMode === name ? '' : name;
+  manualUntil = 0;
+  renderMiniPanel();
+  barState();
+  miniSize(true);
+}
+function miniToolbar(active) {
+  const close = $('#traffic [data-v=close]'),
+    zoom = $('#traffic [data-v=zoom]');
+  close.title = active ? '返回主窗口' : '关闭';
+  zoom.title = active ? (prefs.miniLarge ? '隐藏大封面' : '显示大封面') : '最大化或还原';
+  for (const button of [close, zoom]) button.setAttribute('aria-label', button.title);
+  document.body.classList.toggle('miniLarge', active && prefs.miniLarge);
+  const now = $('footer .now');
+  now.title = active ? zoom.title : '沉浸式播放器';
+  now.dataset.a = active ? 'miniArt' : 'full';
+}
+actions.miniArt = () => {
+  if (!isMini()) return;
+  prefs.miniLarge = !prefs.miniLarge;
+  miniToolbar(true);
+  miniTogglePanel('');
+  persist();
+};
+actions.miniMenu = (_, b) =>
+  showPop(
+    b,
+    pill('miniArt', prefs.miniLarge ? '隐藏大封面' : '显示大封面') +
+      pill('mini', '返回主窗口') +
+      pill('full', '打开完整播放器') +
+      pill('floating', '桌面歌词'),
+  );
 function initPlayer() {
   window.chrome?.webview?.addEventListener('message', async ({ data }) => {
+    if (data === 'mini-adjust') {
+      document.body.classList.add('resizing');
+      return;
+    }
     if (data === 'mini-enter' || data === 'mini-exit') {
+      miniMode = '';
+      pop.hidden = true;
       document.body.classList.toggle('compact', data === 'mini-enter');
+      miniToolbar(isMini());
+      renderMiniPanel();
+      barState();
       document.body.classList.add('resizing');
       return;
     }
@@ -80,7 +149,15 @@ function initPlayer() {
         160,
         'ease-out',
       );
+      if (!compact && openAfterMini) {
+        openAfterMini = false;
+        full(true);
+      }
       if (!compact) window.dispatchEvent(new Event('resize'));
+      else {
+        for (const box of $$('#miniPanel .lines')) box.focusIndex = undefined;
+        syncLyrics(true);
+      }
       return;
     }
     if (data !== 'shutdown') return;
@@ -146,33 +223,85 @@ function initPlayer() {
   window.addEventListener('resize', () => {
     cancelAnimationFrame(layout);
     layout = requestAnimationFrame(() => {
-      if (innerHeight <= 200 || document.body.classList.contains('resizing')) return;
+      if (isMini() || document.body.classList.contains('resizing')) return;
+      if (immersiveOpen) playerLayout();
       for (const box of $$('.lines')) box.focusIndex = undefined;
       syncLyrics(true);
       backdrop.resize();
     });
   });
 }
+// DesktopNowPlayingLayout uses the artwork's *unexpanded* frame as the
+// baseline for lyrics and metadata. Playback scales only the painted cover.
+function playerLayout() {
+  const w = innerWidth,
+    h = innerHeight;
+  const step = Math.max(0, Math.min(1, (h - 600) / 168));
+  const scale = Math.min(
+    Math.max(h / 768, 1),
+    Math.max(w / 1200, 1),
+    w < 900 ? (0.45 * w) / (320 + step * 102) : Infinity,
+  );
+  const cover = (214 + step * 94) * scale;
+  const y = 48 + (54 - Math.min(Math.max(600 - h, 0), 50) + step * 60) * scale;
+  const px = (key, value) => $('#immersive').style.setProperty(key, value + 'px');
+  px('--cover', cover);
+  px('--column-width', (320 + step * 102) * scale);
+  px('--cover-top', y);
+  px('--metadata-gap', (70 + step * 10) * scale);
+  px('--cover-center', y + cover / 2);
+  $('#immersive').style.setProperty('--element-scale', scale);
+}
+function transport() {
+  return `<div class="transport">${btn('shuffle', 'shuffle', '随机播放', '', prefs.shuffle ? 'on' : '')}${btn('prev', 'prev', '上一首')}${btn('toggle', audio.paused ? 'play' : 'pause', '播放 / 暂停', '', 'mainPlay')}${btn('next', 'next', '下一首')}${btn('repeat', 'repeat', ['顺序播放', '列表循环', '单曲循环'][prefs.loop], '', prefs.loop ? 'on repeat' + prefs.loop : '')}</div>`;
+}
+function seekBar(large) {
+  return `<div class="seek"><time class="elapsed">0:00</time><input class="positionBar" type="range" id="${large ? 'largePosition' : 'position'}" min="0" max="10000" value="0" aria-label="播放进度"><time class="remaining">−${fmt(dur(nowTrack()))}</time></div>`;
+}
+function volumeBar(large) {
+  return `<div class="volumeBar"><input type="range" id="${large ? 'largeVolume' : 'volume'}" value="${prefs.volume * 100}" aria-label="播放器音量">${btn('mute', prefs.volume ? 'vol' : 'mute', '静音')}</div>`;
+}
+function inspectorButtons() {
+  return (
+    btn('lyrics', 'lyrics', '歌词', '', 'sideLyrics') + btn('queue', 'queue', '播放队列', '', 'sideQueue')
+  );
+}
+function trackCredit(t) {
+  return [artist(t), album(t).name].filter(Boolean).join(' — ');
+}
 function renderBar() {
-  let t = nowTrack();
+  const t = nowTrack();
+  document.body.classList.toggle('hasTrack', !!t);
   $('footer').innerHTML =
-    `<div class="transport">${btn('shuffle', 'shuffle', '随机播放', '', prefs.shuffle ? 'on' : '')}${btn('prev', 'prev', '上一首')}${btn('toggle', audio.paused ? 'play' : 'pause', '播放 / 暂停', '', 'mainPlay')}${btn('next', 'next', '下一首')}${btn('repeat', 'repeat', ['顺序播放', '列表循环', '单曲循环'][prefs.loop], '', prefs.loop ? 'on repeat' + prefs.loop : '')}</div>
- <button class="now" data-a="full">${img(cover(t), 128)}<div><b>${esc(t?.name || '尚未播放')}</b><small>${esc(artist(t) || 'Kotobuki · MeloX')}</small></div></button>
- <div class="seek"><time id="elapsed">0:00</time><input type="range" id="position" min="0" max="10000" value="0" aria-label="播放进度"><time id="length">${fmt(dur(t))}</time></div>
- <div class="end">${btn('currentMore', 'more', '歌曲操作')}${btn('lyrics', 'lyrics', '歌词', '', 'sideLyrics')}${btn('queue', 'queue', '播放队列', '', 'sideQueue')}${btn('mini', 'mini', '迷你播放器')}${btn('mute', prefs.volume ? 'vol' : 'mute', '静音')}<input type="range" id="volume" value="${prefs.volume * 100}" aria-label="播放器音量"></div>`;
-  const pos = $('#position');
-  pos.oninput = () => {
-    dragging = true;
-    $('#elapsed').textContent = fmt((pos.value / 10000) * duration());
-    paintSlider(pos);
-  };
-  pos.onchange = () => {
-    dragging = false;
-    seek((pos.value / 10000) * duration());
-  };
-  pos.onpointerup = () => setTimeout(() => (dragging = false), 100);
-  $('#volume').oninput = (e) => volume(e.target.value / 100);
-  paintSlider($('#volume'));
+    transport() +
+    `<div class="metadata"><button class="now" data-a="full" title="沉浸式播放器">${img(cover(t), 128)}<div><b>${esc(t?.name || '尚未播放')}</b><small>${esc(trackCredit(t) || 'MeloX')}</small></div></button>${btn('currentMore', 'more', '歌曲操作')}${seekBar(false)}</div>
+      <div class="end">${btn('miniMenu', 'more', '迷你播放器菜单')}${inspectorButtons()}${volumeBar(false)}</div>`;
+  $('footer').insertAdjacentHTML('afterbegin', img(cover(t), 480, 'miniArtwork'));
+  if (isMini()) miniToolbar(true);
+  $('#prominent').innerHTML = seekBar(true) + transport();
+  $('#switcher').innerHTML = inspectorButtons();
+  $('#fullVolume').innerHTML = volumeBar(true);
+  $('#floatButtons').innerHTML = btn('full', 'close', '退出沉浸模式') + btn('mini', 'mini', '迷你播放器');
+  for (const pos of $$('.positionBar')) {
+    pos.oninput = () => {
+      dragging = true;
+      const sec = (pos.value / 10000) * duration();
+      $('.elapsed', pos.parentElement).textContent = fmt(sec);
+      $('.remaining', pos.parentElement).textContent = '−' + fmt(duration() - sec);
+      paintSlider(pos);
+    };
+    pos.onchange = () => {
+      dragging = false;
+      seek((pos.value / 10000) * duration());
+      updateTime();
+    };
+    pos.onpointerup = () => setTimeout(() => (dragging = false), 100);
+    pos.onpointercancel = () => (dragging = false);
+  }
+  for (const input of $$('.volumeBar input')) {
+    input.oninput = () => volume(input.value / 100);
+    paintSlider(input);
+  }
   updateTime();
   markPlaying();
   barState();
@@ -196,8 +325,11 @@ function barState() {
       );
   }
   if (changed && immersiveOpen) bounceArt(playing);
-  $('.sideLyrics')?.classList.toggle('on', sideMode === 'lyrics');
-  $('.sideQueue')?.classList.toggle('on', sideMode === 'queue');
+  for (const b of $$('.sideLyrics,.sideQueue')) {
+    const active = b.dataset.a === (isMini() ? miniMode : sideMode);
+    b.classList.toggle('on', active);
+    b.setAttribute('aria-pressed', String(active));
+  }
   backdrop.playing(playing);
   if (navigator.mediaSession) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
   web(!audio.paused && prefs.awake ? 'awake' : 'sleep');
@@ -212,24 +344,28 @@ function updateTime() {
   if (dragging || !$('#position')) return;
   const n = audio.currentTime || resumeAt,
     len = duration();
-  const elapsed = $('#elapsed'),
-    length = $('#length');
-  if (elapsed.textContent !== fmt(n)) elapsed.textContent = fmt(n);
-  if (length.textContent !== fmt(len)) length.textContent = fmt(len);
-  const slider = $('#position');
   const value = len ? Math.round((n * 10000) / len) : 0;
-  if (+slider.value !== value) {
-    slider.value = value;
-    paintSlider(slider);
+  for (const slider of $$('.positionBar')) {
+    const parent = slider.parentElement;
+    const elapsed = $('.elapsed', parent),
+      remaining = $('.remaining', parent);
+    if (elapsed.textContent !== fmt(n)) elapsed.textContent = fmt(n);
+    if (remaining.textContent !== '−' + fmt(len - n)) remaining.textContent = '−' + fmt(len - n);
+    if (+slider.value !== value) {
+      slider.value = value;
+      paintSlider(slider);
+    }
   }
 }
 function volume(n) {
   if (prefs.volume > 0) previousVol = prefs.volume;
   prefs.volume = Math.max(0, Math.min(1, n));
   if (output) output.gain.setTargetAtTime(prefs.volume, ctx.currentTime, 0.012);
-  $('#volume').value = prefs.volume * 100;
-  paintSlider($('#volume'));
-  $('[data-a="mute"]').innerHTML = icon(prefs.volume ? 'vol' : 'mute');
+  for (const el of $$('.volumeBar input')) {
+    el.value = prefs.volume * 100;
+    paintSlider(el);
+    $('[data-a="mute"]', el.parentElement).innerHTML = icon(prefs.volume ? 'vol' : 'mute');
+  }
   persist();
 }
 async function toggle(want = audio.paused) {
@@ -980,8 +1116,8 @@ function renderArt() {
   const key = String(t?.id ?? '');
   const changed = meta.dataset.track !== key;
   meta.dataset.track = key;
-  meta.innerHTML = `<h2>${esc(t?.name || 'Kotobuki')}</h2><span>${esc(artist(t))}</span>
- <div class="row">${pill('quality', levels[activeSource?.level] || activeSource?.level || levels[prefs.quality])}${isOnline(t) ? btn('like', 'heart', '喜欢', t.id, liked.has(t.id) ? 'on' : '') + btn('comment', 'chat', '评论', t.id) : ''}${btn('currentMore', 'more', '歌曲菜单')}</div>`;
+  meta.innerHTML = `<div><h2>${esc(t?.name || '尚未播放')}</h2><span>${esc(trackCredit(t))}</span></div>
+    ${isOnline(t) ? btn('like', 'favorite', '收藏歌曲', t.id, liked.has(t.id) ? 'on' : '') : ''}${btn('currentMore', 'more', '歌曲菜单')}`;
   root.append(meta);
   if (changed && immersiveOpen)
     motion.animate(
@@ -993,12 +1129,6 @@ function renderArt() {
       ],
       300,
     );
-  if (!$('#floatButtons').childElementCount)
-    $('#floatButtons').innerHTML =
-      btn('full', 'close', '退出沉浸模式') +
-      pill('style', '歌词样式') +
-      btn('floating', 'lyrics', '桌面歌词') +
-      btn('fullscreen', 'expand', '全屏');
 }
 function full(show = true) {
   if (immersiveOpen === show) return;
@@ -1006,6 +1136,7 @@ function full(show = true) {
   const player = $('#immersive');
   const shell = $('#shell');
   shell.inert = show;
+  if (show) playerLayout();
   document.body.classList.toggle('full', show);
   sideMode = show ? 'lyrics' : '';
   motion.layer(player, show, 'player', false, () => {
@@ -1034,6 +1165,7 @@ function side(mode) {
   barState();
 }
 function updatePanel() {
+  if (isMini()) renderMiniPanel();
   const lines = $('#fullLines'),
     list = $('#fullQueue');
   if (immersiveOpen) {
@@ -1059,6 +1191,10 @@ function updatePanel() {
     if (sideMode === 'queue') list.innerHTML = queueHTML();
   }
   const visible = !!sideMode && !immersiveOpen;
+  if (visible !== document.body.classList.contains('inspecting')) {
+    document.body.classList.toggle('inspecting', visible);
+    web(visible ? 'inspector-open' : 'inspector-close');
+  }
   motion.layer(panel, visible, 'side', false, () => {
     if (panel.hidden) panel.replaceChildren();
   });
@@ -1072,7 +1208,7 @@ function updatePanel() {
       $('.lyricsBody', panel)?.renderedLyrics !== lyrics
     ) {
       panel.innerHTML =
-        `<div class="panelHead"><h2>${sideMode === 'queue' ? '播放队列' : '同步歌词'}</h2>${sideMode === 'lyrics' ? btn('style', 'settings', '歌词样式') + btn('floating', 'mini', '桌面歌词') : ''}${btn('hidePanel', 'close', '收起')}</div>` +
+        `<div class="panelHead">${sideMode === 'lyrics' ? btn('style', 'settings', '歌词样式') + btn('floating', 'mini', '桌面歌词') : ''}${btn('hidePanel', 'close', '收起')}</div>` +
         (sideMode === 'queue' ? queueHTML() : '<div class="lyricsBody"></div>');
       if (sideMode === 'lyrics') redrawLines();
       if (changed)
@@ -1094,8 +1230,22 @@ function updatePanel() {
   }
 }
 function queueHTML() {
-  return `<div class="row queueTools"><small>${queue.length} 首</small>${pill('similarToggle', '相似续播', '', '', prefs.similar ? 'chosen' : '')}${pill('clearQueue', '清空')}</div><div class="queueList">${queue.map((t, i) => `<div class="qItem ${i === current ? 'current' : ''}" draggable="true" data-a="queued" data-v="${i}">${icon('queue')}${img(cover(t), 100)}<div class="title"><b>${esc(t.name)}</b><small>${esc(artist(t))}</small></div>${btn('dequeue', 'close', '移除', i)}</div>`).join('')}</div>`;
+  const toggles =
+    pill('similarToggle', '自动连播', '', 'continuous', prefs.similar ? 'chosen' : '') +
+    pill('autoMix', '自动过渡', '', 'continuous', prefs.mix !== 'off' ? 'chosen' : '');
+  return `<div class="queueTools">${toggles}</div>
+    <div class="queueInfo"><div><b>继续播放</b><small>${esc(album(nowTrack()).name ? '来自：' + album(nowTrack()).name : queue.length + ' 首歌曲')}</small></div>${pill('clearQueue', '清除')}</div>
+    <div class="queueList">${queue.map((t, i) => `<div class="qItem ${i === current ? 'current' : ''}" draggable="true" data-a="queued" data-v="${i}">${img(cover(t), 100)}<div class="title"><b>${esc(t.name)}</b><small>${esc(trackCredit(t))}</small></div>${btn('queueItemMore', 'more', '歌曲操作', i)}</div>`).join('')}</div>`;
 }
+actions.autoMix = () => {
+  prefs.mix = prefs.mix === 'off' ? 'smart' : 'off';
+  persist();
+  updatePanel();
+};
+actions.queueItemMore = (i, b) => {
+  songMenu(queue[+i], b);
+  pop.insertAdjacentHTML('afterbegin', pill('dequeue', '从队列移除', i));
+};
 let fromIndex;
 document.addEventListener('dragstart', (e) => {
   let q = e.target.closest('.qItem');
@@ -1179,13 +1329,19 @@ Object.assign(actions, {
     persist();
     shareQueue();
   },
-  mini: () => web(motion.reduce.matches ? 'mini-instant' : 'mini'),
+  mini: () => miniSize(),
   floating: () => web('lyrics'),
-  full: () => full(!immersiveOpen),
+  full: () => {
+    if (isMini()) {
+      openAfterMini = true;
+      return actions.mini();
+    }
+    full(!immersiveOpen);
+  },
   fullscreen: () =>
     document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(),
-  queue: () => side(sideMode === 'queue' ? '' : 'queue'),
-  lyrics: () => side(sideMode === 'lyrics' ? '' : 'lyrics'),
+  queue: () => (isMini() ? miniTogglePanel('queue') : side(sideMode === 'queue' ? '' : 'queue')),
+  lyrics: () => (isMini() ? miniTogglePanel('lyrics') : side(sideMode === 'lyrics' ? '' : 'lyrics')),
   hidePanel: () => side(''),
   queued: (i) => play(+i),
   line: (i) => lyrics[+i] && seek(lyrics[+i].at / 1000),

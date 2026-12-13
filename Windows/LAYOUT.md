@@ -1,0 +1,28 @@
+# Kotobuki 0.3.0 桌面布局核对
+
+以 [MeloXDesktop 的 0b5ee73 版](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460/MeloXDesktop) 为依据。对照[主页](https://melox.luoxe.cn/mac/home.png)、[播放页](https://melox.luoxe.cn/mac/immersive-player.png)、[歌单](https://melox.luoxe.cn/mac/playlist.png)、[队列](https://melox.luoxe.cn/mac/queue.png)、[歌词侧栏](https://melox.luoxe.cn/mac/lyrics-pane.png)和[账户](https://melox.luoxe.cn/mac/account.png)检查主要位置。官网示例和仓库有出入时取该提交的 Swift 代码及[中文资源](../MeloXLocalization/zh-Hans.lproj/Localizable.strings)，因此侧栏也列出收藏专辑、关注歌手和本地音乐。
+
+下表为逻辑尺寸。Mac 截图按 2 倍缩放换算。Windows 以 WebView2 视口为准，截图像素数受显示器缩放比例影响。
+
+| 区域 | 上游依据 | Windows 布局 |
+| --- | --- | --- |
+| 窗口和左栏 | [主窗口](../MeloXDesktop/App/DesktopMainWindowConfiguration.swift)、[侧栏](../MeloXDesktop/Features/Sidebar/DesktopSidebar.swift) | 常规初始尺寸为 1272 × 600，受屏幕工作区限制。左栏距左、上、下边缘各 8，宽 199。账户固定在底部。 |
+| 主页 | [主页](../MeloXDesktop/Features/Home/DesktopHomeView.swift)、[快捷入口](../MeloXDesktop/Features/Home/DesktopHomeQuickActionsView.swift) | 内容左右各留 52。快捷卡片比例 3∶4，最小宽 200，间隔 20。980 × 592 下第一张从 (259, 201) 开始，三张宽度均为 209。1272 × 600 可见四张。普通媒体卡片最小宽 145，间隔 24。 |
+| 搜索、新发现和广播 | [搜索](../MeloXDesktop/Features/Search/DesktopSearchView.swift)、[发现](../MeloXDesktop/Features/Explore/DesktopDiscoveryView.swift) | 标题栏搜索和音源菜单、居中结果分段控件。新发现先列 12 首新歌，再显示榜单及歌手。广播顶部为横向分类。 |
+| 歌单 | [详情组件](../MeloXDesktop/Features/Detail) | 980 × 678 下，封面位于 (249, 86)，宽高各 278。右侧信息区间隔 34，下方曲目行高 46。 |
+| 底部播放器 | [播放条参数](../MeloXDesktop/Features/Player/BottomBar/DesktopBottomPlayerMetrics.swift) | 有曲目时在可用内容区居中，最大 700 × 54，底部留 10。悬停或聚焦可展开进度与音量。 |
+| 沉浸播放器 | [分栏计算](../MeloXDesktop/Features/Player/DesktopNowPlayingLayout.swift)、[左侧控件](../MeloXDesktop/Features/Player/DesktopNowPlayingPlayerColumn.swift) | 980 × 592 下封面中心为 (245, 201)，暂停宽 214，播放约 289。左侧下方依次为曲目信息、进度和控制。右栏从窗口中线开始，歌词区域从 y = 88 开始。 |
+| 歌词和队列 | [歌词排版](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsTypographyProfile.swift)、[侧栏](../MeloXDesktop/Features/Player/DesktopPlayerSidePanel.swift) | 流动歌词当前行中心跟随封面中心，字号随歌词栏宽度和字号偏好调整。普通窗口右侧栏宽 258，优先扩展窗口并避开屏幕边缘，收起时撤销增加的宽度。 |
+| 迷你窗口 | [迷你播放器](../MeloXDesktop/Features/Player/DesktopMiniPlayerWindow.swift) | 置顶紧凑条 320 × 145，大封面 320 × 320。鼠标移入显示控制按钮。歌词或队列在下方展开，最多增加 600，并受显示器工作区高度限制。 |
+| 引导、账户和设置 | [引导](../MeloXDesktop/Features/Onboarding/DesktopOnboardingDialog.swift)、[账户](../MeloXDesktop/Features/Account)、[设置](../MeloXDesktop/Features/Settings/DesktopSettingsView.swift) | 欢迎、偏好、账户共三步，最大 760 × 650。账户面板最大 500 × 600。设置宽 650，共六个标签，随所选内容调整高度。 |
+
+## 复测
+
+按 [构建说明](../README.md#从源码构建)运行自检。查看 `%TEMP%\Kotobuki-Smoke\results.json` 中的 `layout` 和 `motion`。测试过的界面会以 PNG 保存到同一临时目录，每一轮会刷新文件。测试使用独立资料目录和静音输出，账户面板使用模拟昵称。网页控件通过实际边界及点击命中测试检查。动画测试详见 [MOTION.md](MOTION.md)。
+
+## 平台差异
+
+- 主窗口以 Win32 和 WebView2 绘制，使用 Windows 字体、SVG 图标和背景模糊。字形、玻璃质感、阴影、窗角和文字换行会有差别。未在 Mac 和 Windows 上同步录制并逐帧对照。
+- Windows 保留小屏布局。窗口较窄时侧栏收为图标，沉浸播放器改为上下排列。最大化时右侧栏使用窗口已有空间。迷你模式在原窗口和置顶窗口尺寸间切换，红色按钮返回主窗口，绿色按钮切换封面布局。
+- 首屏推荐、封面、会员标识、账号内容会随登录和服务返回变化。已有的主题和首页偏好继续生效。Windows 特有的文件选择、系统音量、登录及设备设置保留对应操作。
+- 自动检查没有覆盖每个系统菜单、真实账号写入、多显示器拖拽、实际麦克风或外设交互。其他功能请查阅 [166 项移植清单](PORTING.md)。

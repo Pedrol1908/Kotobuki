@@ -8,21 +8,25 @@
     <link rel="icon" href="logo.png" />
   </head>
   <body>
+    <div id="frame">
+      <div id="traffic">
+        <button data-a="window" data-v="close" title="关闭" aria-label="关闭"></button>
+        <button data-a="window" data-v="minimize" title="最小化" aria-label="最小化"></button>
+        <button data-a="window" data-v="zoom" title="最大化或还原" aria-label="最大化或还原"></button>
+      </div>
+      <button id="navigateBack" hidden data-a="back" data-icon="back" title="返回" aria-label="返回"></button>
+      <form id="search" hidden>
+        <select id="searchSource" aria-label="搜索范围"></select>
+        <span data-icon="search"></span>
+        <input id="query" autocomplete="off" placeholder="搜索音乐" aria-label="搜索音乐" />
+        <button type="button" data-a="recognize" data-icon="mic" title="听歌识曲"></button>
+      </form>
+      <div id="floatButtons"></div>
+      <div id="fullVolume"></div>
+    </div>
+    <div id="edges" aria-hidden="true"></div>
     <div id="shell">
       <aside>
-        <div class="brand">
-          <img src="logo.png" />
-          <div>Kotobuki<small>MELOX · WINDOWS</small></div>
-        </div>
-        <form id="search">
-          <span data-icon="search"></span
-          ><input id="query" autocomplete="off" placeholder="搜索音乐" aria-label="搜索音乐" /><button
-            type="button"
-            data-a="recognize"
-            data-icon="mic"
-            title="听歌识曲"
-          ></button>
-        </form>
         <nav></nav>
         <div id="me"></div>
       </aside>
@@ -37,17 +41,22 @@
         <canvas id="mesh"></canvas>
         <div id="vignette"></div>
       </div>
-      <div id="artwork"></div>
+      <div id="playerColumn">
+        <div id="artwork"></div>
+        <div id="prominent"></div>
+      </div>
       <div id="stage">
         <div id="fullLines" class="lyricsBody" hidden></div>
         <div id="fullQueue" class="queueBody" hidden></div>
       </div>
-      <div id="floatButtons"></div>
+      <div id="switcher"></div>
     </section>
     <footer></footer>
+    <article id="miniPanel" hidden></article>
     <div id="suggest" hidden></div>
     <div id="pop" hidden></div>
     <dialog><div id="modal"></div></dialog>
+    <dialog id="preferences" aria-label="设置"></dialog>
     <div id="toast" role="status" hidden></div>
     <script src="app.js"></script>
     <script src="motion.js"></script>

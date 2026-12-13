@@ -153,11 +153,16 @@ const motion = (() => {
     const row = box.children[Math.max(index, 0)];
     if (!row || !box.clientHeight) return;
     const previous = box.focusIndex;
-    const compact = !!box.closest('#panel');
+    const compact = !!box.closest('#panel,#miniPanel');
     const apple = prefs.style === 'apple';
     const height = box.clientHeight,
       top = box.scrollTop;
-    const anchor = apple && compact ? Math.min(69.734375, height * 0.24) : (height - row.offsetHeight) / 2;
+    let anchor = (height - row.offsetHeight) / 2;
+    if (apple && compact) anchor = Math.min(69.734375, height * 0.24);
+    else if (apple && innerWidth > 710) {
+      const center = parseFloat($('#immersive').style.getPropertyValue('--cover-center'));
+      anchor = Math.max(0, center - $('#stage').offsetTop - row.offsetHeight / 2);
+    }
     const dest = clamp(row.offsetTop - anchor, Math.max(0, box.scrollHeight - height));
     box.focusIndex = index;
     if (manual) return;

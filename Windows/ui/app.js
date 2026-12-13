@@ -25,15 +25,25 @@ const icons = {
   user: 'M17 8a5 5 0 1 1-10 0 5 5 0 1 1 10 0M3 21a9 7 0 0 1 18 0Z',
   close: 'M6 6l12 12M18 6 6 18',
   back: 'M15 5l-7 7 7 7',
-  next: 'M5 5l10 7-10 7zM18 5h1v14h-1z',
-  prev: 'M19 5 9 12l10 7zM5 5h1v14H5z',
+  next: 'M2 5Q2 4 3 4.6L12 10.6V5Q12 4 13 4.6L23 11Q24 12 23 13L13 19.4Q12 20 12 19V13.4L3 19.4Q2 20 2 19Z',
+  prev: 'M22 5Q22 4 21 4.6L12 10.6V5Q12 4 11 4.6L1 11Q0 12 1 13L11 19.4Q12 20 12 19V13.4L21 19.4Q22 20 22 19Z',
   play: 'M6 4.5q0-2 2-1L21 11q1.5 1 0 2L8 20.5q-2 1-2-1Z',
   pause: 'M5 4h4v16H5zM15 4h4v16h-4z',
   repeat: 'M17 2l4 4-4 4M21 6H7q-4 0-4 5M7 14l-4 4 4 4M3 18h14q4 0 4-5',
   shuffle: 'M3 6h1c7 0 8 12 15 12h2l-3-3m3 3-3 3M3 18q4 0 6-4M14 9q2-3 5-3h2l-3-3m3 3-3 3',
   vol: 'M3 9h4l5-5v16l-5-5H3zM15 8q4 4 0 8M18 5q7 7 0 14',
   mute: 'M3 9h4l5-5v16l-5-5H3zM16 10l5 5m0-5-5 5',
-  queue: 'M3 5h18M3 12h18M3 19h18',
+  queue: 'M3 5h.2M3 12h.2M3 19h.2M8 5h13M8 12h13M8 19h13',
+  music: 'M10 5L20 3V7L11 9V17A4.5 3.7 -15 1 1 9 14Z',
+  favorite: 'M12 2L15 8.5L22 9.2L16.8 14L18.2 21.3L12 17.7L5.8 21.3L7.2 14L2 9.2L9 8.5Z',
+  continuous: 'M12 12C6 3 1 7 1 12S6 21 12 12C18 3 23 7 23 12S18 21 12 12Z',
+  radar: 'M21 12a9 9 0 1 1-9-9M12 12l8-8M16 12a4 4 0 1 1-4-4',
+  hot: 'M4 14C4 9 9 8 10 2C15 4 14 10 17 9L19 6Q25 18 14 22Q18 17 12 13Q7 17 10 22Q4 20 4 14Z',
+  circleDownload: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6V17M7 12l5 5 5-5',
+  nextPage: 'M9 5l7 7-7 7',
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 5V12H7',
+  locate:
+    'M12 1v5m0 12v5M1 12h5m12 0h5M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   lyrics: 'M4 3h16a2 2 0 0 1 2 2v12H11l-6 4v-4H2V5a2 2 0 0 1 2-2zM8 8v3h2v-1M14 8v3h2v-1',
   more: 'M5 12h.1m6.9 0h.1m6.9 0h.1',
   mini: 'M2 4h20v16H2zM11 11h8v6h-8z',
@@ -41,7 +51,8 @@ const icons = {
   plus: 'M12 4v16M4 12h16',
   check: 'M4 12l5 5L20 6',
   album: 'M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0M15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0',
-  calendar: 'M3 6h18v15H3zM7 3v6m10-6v6M3 11h18M8 15h.1m4 0h.1m4 0h.1M8 18h.1m4 0h.1',
+  calendar:
+    'M3 2h18q2 0 2 2v16q0 2-2 2H3q-2 0-2-2V4q0-2 2-2ZM4 7Q3 7 3 8v11q0 1 1 1h16q1 0 1-1V8q0-1-1-1ZM9 9h1.7v1.7H9zm4 0h1.7v1.7H13zm4 0h1.7v1.7H17zM5 13h1.7v1.7H5zm4 0h1.7v1.7H9zm4 0h1.7v1.7H13zm4 0h1.7v1.7H17zM5 17h1.7v1.7H5zm4 0h1.7v1.7H9zm4 0h1.7v1.7H13z',
   wave: 'M2 10v4M6 6v12M10 3v18m4-14v10m4-12v14m4-9v4',
   chart: 'M4 21v-7h3v7zM11 21V9h3v12zM18 21V3h3v18z',
   star: 'M12 2l2.5 7L22 12l-7.5 2.7L12 22l-2.8-7.3L2 12l7.2-3z',
@@ -88,9 +99,12 @@ const uniq = (list) => [...new Map(list.map((item) => [item.id, item])).values()
 const web = (msg) => window.chrome?.webview?.postMessage(msg);
 const isTest = location.search === '?test',
   overlay = location.search === '?overlay';
+const runtimeErrors = [];
 if (isTest) {
-  const recordError = (msg) =>
+  const recordError = (msg) => {
+    if (msg !== 'loading scripts') runtimeErrors.push(String(msg).slice(0, 400));
     rpc('test', { report: { passed: false, error: String(msg).slice(0, 400) } }).catch(() => {});
+  };
   window.addEventListener('error', (e) => recordError(e.message + ' ' + e.lineno));
   window.addEventListener('unhandledrejection', (e) => recordError(e.reason?.message));
   recordError('loading scripts');
@@ -121,11 +135,14 @@ const defaults = {
   blur: true,
   backdrop: 'mesh',
   beat: false,
+  shrink: true,
+  miniLarge: false,
+  recognitionSeconds: 6,
   pv: 0,
   pvSpeed: 1,
   pvPower: 1,
   opacity: 0.86,
-  home: ['daily', 'lists', 'new', 'albums', 'podcasts'],
+  home: ['daily', 'lists', 'new', 'tailored', 'albums', 'podcasts'],
   hidden: [],
   intro: false,
   autoUpdate: false,
@@ -172,15 +189,17 @@ const panel = $('#panel'),
   pop = $('#pop');
 function toast(msg, ms = 3400) {
   let t = $('#toast');
-  (dialog.open ? dialog : document.body).append(t);
+  (dialog.open ? dialog : preferences.open ? preferences : document.body).append(t);
   clearTimeout(toastJob);
   t.textContent = String(msg);
   t.hidden = false;
   toastJob = setTimeout(() => (t.hidden = true), ms);
 }
 function problem(err) {
-  if (isTest)
+  if (isTest) {
+    runtimeErrors.push(String(err.message || err).slice(0, 160));
     rpc('test', { report: { passed: false, error: String(err.stack || err).slice(0, 320) } }).catch(() => {});
+  }
   toast(err.message || err, 4700);
   if (isTest) console.error(err);
 }
@@ -232,6 +251,7 @@ function modal(title, html, wide = false) {
   modalId++;
   $('#modal').innerHTML =
     `<div class="modalHead"><h2>${esc(title)}</h2>${btn('dismiss', 'close', '关闭')}</div>${html}`;
+  dialog.classList.remove('accountSheet', 'onboarding', 'loginSheet');
   dialog.classList.toggle('wide', wide);
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
@@ -251,38 +271,54 @@ const empty = (msg = '这里还没有内容', buttons = '') =>
 const fail = (e) =>
   empty(e.message || e, pill('reload', '重试') + (!profile ? pill('account', '登录网易云音乐') : ''));
 const navItems = {
+  search: ['search', '搜索'],
   home: ['home', '主页'],
   discover: ['grid', '新发现'],
   podcasts: ['radio', '广播'],
-  charts: ['chart', '排行榜'],
   liked: ['heart', '收藏歌曲'],
-  playlists: ['list', '我的歌单'],
+  playlists: ['list', '收藏歌单'],
   albums: ['album', '收藏专辑'],
   artists: ['user', '关注歌手'],
   subscriptions: ['mic', '订阅播客'],
   local: ['folder', '本地音乐'],
-  downloads: ['download', '下载'],
+  downloads: ['circleDownload', '下载'],
   cloud: ['cloud', '云盘'],
-  history: ['history', '最近播放'],
-  messages: ['chat', '私信'],
+  history: ['clock', '最近播放'],
 };
 function nav() {
   const list = $('nav'),
     scroll = list.scrollTop;
+  const parent = [route, ...historyPages.slice().reverse()].find((r) => Object.hasOwn(navItems, r.name));
+  const active = parent?.name || 'home';
+  $('#search').hidden = route.name !== 'search';
+  if (route.name === 'search') {
+    const select = $('#searchSource');
+    select.innerHTML = Object.entries(sources)
+      .map(([key, name]) => `<option value="${esc(key)}">${esc(name)}</option>`)
+      .join('');
+    select.value = prefs.source;
+    select.onchange = () => dispatch('source', select.value);
+    $('#query').value = route.arg.q || '';
+  }
+  $('#navigateBack').hidden =
+    (Object.hasOwn(navItems, route.name) && !(route.name === 'discover' && route.arg.cat)) ||
+    !historyPages.length;
+  page.dataset.view = route.name;
   list.innerHTML = Object.entries(navItems)
     .map(
       ([k, [i, t]]) =>
-        `${k === 'liked' ? '<h5>音乐库</h5>' : ''}${prefs.hidden.includes(k) ? '' : `<button data-a="nav" data-v="${k}" title="${t}" class="${route.name === k ? 'active' : ''}">${icon(i)}${t}</button>`}`,
+        `${k === 'liked' ? '<h5>音乐库</h5>' : ''}${prefs.hidden.includes(k) ? '' : `<button data-a="nav" data-v="${k}" title="${t}" class="${active === k ? 'active' : ''}">${icon(i)}${t}</button>`}`,
     )
     .join('');
   list.scrollTop = scroll;
   navSelection();
   $('#me').innerHTML =
-    `<button data-a="account" class="person">${profile ? img(profile.avatarUrl, 80) : icon('user')}<b>${esc(profile?.nickname || '登录网易云音乐')}</b></button>${btn('settings', 'settings', '设置')}`;
+    `<button data-a="account" class="person" title="账户">${profile ? img(profile.avatarUrl, 80) : '<span class="avatar">洛</span>'}<b>${esc(profile?.nickname || '未登录')}</b></button>${btn('appMenu', 'more', '更多与设置')}`;
 }
 function navSelection() {
-  const list = $('nav'),
-    active = $('.active', list);
+  const list = $('nav');
+  if (!list) return;
+  const active = $('.active', list);
   if (!active) {
     list.style.removeProperty('--selection-opacity');
     return;
@@ -295,9 +331,12 @@ window.addEventListener('resize', () => {
   if (!overlay && !document.body.classList.contains('resizing')) navSelection();
 });
 function heading(title, tools = '') {
-  return `<header>${historyPages.length ? btn('back', 'back', '返回') : ''}<h1>${esc(title)}</h1><div class="tools">${tools}</div></header>`;
+  return `<header><h1>${esc(title)}</h1><div class="tools">${tools}</div></header>`;
 }
 function go(name, arg = {}, replace = false) {
+  if (name === 'settings') return openSettings(arg.tab);
+  settingsToken++;
+  if (preferences.open) preferences.close();
   if (!replace && route.name) {
     historyPages.push({ ...route, scroll: $('main').scrollTop });
     if (historyPages.length > 40) historyPages.shift();
@@ -344,7 +383,31 @@ async function render(r, backwards = false) {
   }
 }
 Object.assign(actions, {
-  nav: (v) => go(v),
+  nav: async (v) => {
+    await go(v);
+    if (v === 'search' && route.name === 'search') $('#query').focus();
+  },
+  window: (v) => {
+    if (isMini() && v === 'close') return actions.mini();
+    if (isMini() && v === 'zoom') return actions.miniArt();
+    web(v);
+  },
+  appMenu: (_, b) =>
+    showPop(
+      b,
+      pill('settings', '设置', '', 'settings') +
+        (profile ? pill('myProfile', '个人主页', '', 'user') : '') +
+        pill('nav', '私信', 'messages', 'chat') +
+        pill('nav', '排行榜', 'charts', 'chart') +
+        pill('category', '歌单分类', '推荐歌单', 'grid') +
+        pill('nav', '新碟上架', 'newAlbums', 'album') +
+        pill('nav', '个性化新歌', 'personal', 'music') +
+        pill('together', '一起听', '', 'radio') +
+        pill('recognize', '听歌识曲', '', 'mic') +
+        pill('mini', '迷你播放器', '', 'mini') +
+        pill('floating', '桌面歌词', '', 'lyrics'),
+    ),
+  myProfile: () => profile && go('profile', { id: profile.userId }),
   back: () => render(historyPages.pop() || { name: 'home', arg: {} }, true),
   reload: () => render(route),
   dismiss: () => dialog.close(),
@@ -377,16 +440,20 @@ document.addEventListener(
   true,
 );
 dialog.addEventListener('close', () => {
-  document.body.append($('#toast'));
+  (preferences.open ? preferences : document.body).append($('#toast'));
   if (!dialog.open) {
     modalId++;
     $('#modal').replaceChildren();
   }
 });
+dialog.addEventListener('cancel', (e) => {
+  if (dialog.classList.contains('onboarding')) e.preventDefault();
+});
 dialog.addEventListener('click', (e) => {
-  if (e.target === dialog) dialog.close();
+  if (e.target === dialog && !dialog.classList.contains('onboarding')) dialog.close();
 });
 document.addEventListener('keydown', (e) => {
+  if (preferences.open || e.defaultPrevented || e.isComposing) return;
   if (e.key === 'Escape') {
     if (!pop.hidden) {
       e.preventDefault();
@@ -394,14 +461,27 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     if (dialog.open) return;
-    if (immersiveOpen) full(false);
+    if (isMini()) {
+      if (miniMode) miniTogglePanel('');
+      else actions.mini();
+    } else if (immersiveOpen) full(false);
     else if (!panel.hidden) side('');
     else $('#suggest').hidden = true;
   }
   if (dialog.open || e.target.matches('input,textarea,select,[contenteditable]')) return;
   if (e.ctrlKey && e.key.toLowerCase() === 'f') {
     e.preventDefault();
-    $('#query').focus();
+    if (isMini()) return;
+    if (immersiveOpen) full(false);
+    if (route.name === 'search') $('#query').focus();
+    else dispatch('nav', 'search');
+    return;
+  }
+  if (e.ctrlKey && e.code === 'Comma') {
+    e.preventDefault();
+    if (isMini()) return;
+    if (immersiveOpen) full(false);
+    dispatch('settings');
     return;
   }
   const a = {
@@ -429,7 +509,7 @@ $('#query').oninput = () => {
   let q = $('#query').value.trim();
   clearTimeout(pendingSearch);
   $('#suggest').hidden = true;
-  if (!q) return;
+  if (!q || prefs.source !== 'netease') return;
   pendingSearch = setTimeout(async () => {
     const list = await api('search/suggest/keyword', { s: q }, 'w+')
       .then((r) => r.result?.allMatch || [])
@@ -440,18 +520,22 @@ $('#query').oninput = () => {
       .slice(0, 8)
       .map((k) => pill('search', k, k, 'search'))
       .join('');
-    box.style.top = $('#search').getBoundingClientRect().bottom + 5 + 'px';
+    const anchor = $('#search').getBoundingClientRect();
+    box.style.top = anchor.bottom + 5 + 'px';
+    box.style.left = Math.max(6, anchor.right - 290) + 'px';
     box.hidden = !box.innerHTML;
   }, 250);
 };
 function applyTheme() {
   document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.style.setProperty('--size', prefs.lyricSize + 'px');
+  document.documentElement.style.setProperty('--size-factor', prefs.lyricSize / defaults.lyricSize);
   document.documentElement.style.setProperty('--opacity', prefs.opacity);
   document.body.classList.toggle('moving', prefs.blur);
   document.body.classList.toggle('glow', prefs.glow);
   document.body.dataset.lift = prefs.lift;
   document.body.dataset.style = prefs.style;
+  document.body.dataset.shrink = prefs.shrink ? 'on' : 'off';
   document.documentElement.style.setProperty('--power', prefs.pvPower);
   document.documentElement.style.setProperty('--pvSpeed', 1 / prefs.pvSpeed + 's');
 }
@@ -461,7 +545,7 @@ async function boot() {
   version = data.version;
   tracks = data.tracks;
   const st = data.state || {};
-  prefs = { ...defaults, ...st.prefs };
+  prefs = { ...structuredClone(defaults), ...st.prefs };
   for (const s of data.sources || []) registerSource(s);
   if (!Object.hasOwn(sources, prefs.source)) prefs.source = 'netease';
   queue = st.queue || [];
@@ -476,6 +560,20 @@ async function boot() {
     startOverlay();
     return;
   }
+  $('#edges').innerHTML = ['n', 's', 'e', 'w', 'nw', 'ne', 'se', 'sw']
+    .map((edge) => `<i data-edge="${edge}"></i>`)
+    .join('');
+  $('#edges').onmousedown = (e) => {
+    if (e.button === 0 && e.target.dataset.edge) {
+      e.preventDefault();
+      web('edge-' + e.target.dataset.edge);
+    }
+  };
+  // Fallback for WebView2 runtimes without non-client app regions.
+  $('#frame').onmousedown = (e) => {
+    if (e.button === 0 && e.target === $('#frame')) web(e.detail === 2 ? 'zoom' : 'move-window');
+  };
+  measureShelves();
   initPlayer();
   nav();
   go('home');
@@ -485,21 +583,10 @@ async function boot() {
         if (route.name === 'home') render(route);
       })
       .catch(problem);
-  if (!prefs.intro && !isTest) {
-    modal(
-      '欢迎使用 Kotobuki',
-      `<div class="welcome"><img src="logo.png"><h2>MeloX 桌面音乐</h2><p>搜索歌曲，或从电脑导入音乐。登录网易云音乐后可以同步歌单与收藏。</p><div class="row">${pill('welcome', '先听听看')}${pill('welcome', '登录网易云音乐', 'login', '', 'primary')}</div></div>`,
-    );
-    prefs.intro = true;
-    persist();
-  }
+  if (!prefs.intro && !isTest) onboarding();
   if (prefs.autoUpdate) checkUpdate(false).catch(() => {});
   if (isTest) await loadScript('test.js');
 }
-actions.welcome = (v) => {
-  if (v) actions.account();
-  else dialog.close();
-};
 const scripts = new Map();
 function loadScript(src) {
   if (!scripts.has(src))

@@ -176,6 +176,8 @@ const backdrop = (() => {
         gl.uniform1f(u.breath, 1 + channel(12) * 0.1);
       }
       gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
+      // Read back test pixels in this draw, before the compositor discards the buffer.
+      if (isTest) canvas.dispatchEvent(new Event('meshdraw'));
     }
     return { texture, draw };
   }
@@ -285,10 +287,10 @@ const backdrop = (() => {
     playing(false);
   }
   function frame(now) {
-    if (!active || !immersiveOpen || document.hidden || innerHeight <= 200) return;
+    if (!active || !immersiveOpen || document.hidden || isMini()) return;
     if (previousTime != null) {
       const delta = now - previousTime;
-      if (delta < 1000 / 60 - 1) return;
+      if (delta < 850 / 60) return;
       elapsed += Math.min(0.1, delta / 1000);
     }
     previousTime = now;
