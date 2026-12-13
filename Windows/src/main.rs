@@ -67,7 +67,14 @@ fn start(test: bool) -> Result<()> {
 fn main() {
     let test = env::args().any(|a| a == "--self-test");
     if test {
-        env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS","--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding");
+        let mut flags = String::from("--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding");
+        if env::args().any(|a| a == "--reduce-motion") {
+            flags.push_str(" --force-prefers-reduced-motion");
+        }
+        if env::args().any(|a| a == "--disable-webgl") {
+            flags.push_str(" --disable-webgl");
+        }
+        env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", flags);
     }
     if let Err(e) = start(test) {
         if test {

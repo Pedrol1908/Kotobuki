@@ -173,11 +173,7 @@ Object.assign(actions, {
     requireLogin();
     const name = $('#newName').value.trim();
     if (!name) throw Error('请填写歌单名称');
-    await api(
-      'playlist/create',
-      { name, privacy: $('#private').checked ? '10' : '0', type: 'NORMAL' },
-      'w',
-    );
+    await api('playlist/create', { name, privacy: $('#private').checked ? '10' : '0', type: 'NORMAL' }, 'w');
     dialog.close();
     toast('歌单已创建');
     go('playlists');
@@ -642,8 +638,7 @@ actions.listen = async (v) => {
 function selectSetting(k, title, values) {
   return `<label class="setting"><span>${esc(title)}</span><select data-pref="${k}">${Object.entries(values)
     .map(
-      ([v, t]) =>
-        `<option value="${esc(v)}" ${String(prefs[k]) === v ? 'selected' : ''}>${esc(t)}</option>`,
+      ([v, t]) => `<option value="${esc(v)}" ${String(prefs[k]) === v ? 'selected' : ''}>${esc(t)}</option>`,
     )
     .join('')}</select></label>`;
 }
@@ -741,7 +736,12 @@ views.settings = async ({ tab = 'general' }) => {
       slider('speed', '播放速度', 0.5, 2, 0.05) +
       toggleSetting('similar', '队尾自动播放相似歌曲') +
       toggleSetting('awake', '播放时保持屏幕常亮') +
-      toggleSetting('blur', '流动封面背景') +
+      toggleSetting('blur', '背景随播放流动') +
+      selectSetting('backdrop', '播放器背景', {
+        mesh: '封面流体网格',
+        light: '流动光影',
+        still: '模糊封面',
+      }) +
       toggleSetting('beat', '随低频变化的暗角') +
       toggleSetting('pauseDevice', '音频设备变化时暂停') +
       (sys != null
@@ -818,7 +818,9 @@ function settingsChange(e) {
     }
     if (pref === 'sink' && ctx) ctx.setSinkId(el.value).catch(problem);
     applyTheme();
-    redrawLines();
+    if (['word', 'lift', 'roma', 'translate', 'pv', 'style'].includes(pref)) redrawLines();
+    else if (pref === 'offset' || pref === 'lyricSize') syncLyrics(true);
+    if (pref === 'backdrop' || pref === 'blur') backdrop.change(imgUrl(cover(nowTrack()), 800));
     barState();
   } else return;
   persist();

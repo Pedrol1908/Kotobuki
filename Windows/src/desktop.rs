@@ -21,6 +21,89 @@ use windows::{
 
 thread_local! {static CONTROLLER:RefCell<Option<ICoreWebView2Controller>>=const{RefCell::new(None)}}
 thread_local! {static CLOSING:std::cell::Cell<u8>=const{std::cell::Cell::new(0)}}
+// One timer per window. Retarget from the current bounds on a rapid M/M
+// toggle. Sleeping inside WebMessageReceived would block the WebView pump.
+struct MiniTransition {
+    from: RECT,
+    to: RECT,
+    started: Instant,
+    seconds: f64,
+    restore: Option<WINDOWPLACEMENT>,
+}
+thread_local! {static MINI:RefCell<Option<MiniTransition>>=const{RefCell::new(None)}}
+fn intermediate_bounds(from: RECT, to: RECT, progress: f64) -> RECT {
+    let t = progress.clamp(0., 1.);
+    let eased = t * t * (3. - 2. * t);
+    let mix = |x: i32, y: i32| (x as f64 + (y as f64 - x as f64) * eased).round() as i32;
+    RECT {
+        left: mix(from.left, to.left),
+        top: mix(from.top, to.top),
+        right: mix(from.right, to.right),
+        bottom: mix(from.bottom, to.bottom),
+    }
+}
+unsafe fn advance_mini(hwnd: HWND) {
+    let frame = MINI.with_borrow(|slot| {
+        let anim = slot.as_ref()?;
+        let t = if anim.seconds == 0. {
+            1.
+        } else {
+            anim.started.elapsed().as_secs_f64() / anim.seconds
+        };
+        Some((
+            intermediate_bounds(anim.from, anim.to, t),
+            t >= 1.,
+            anim.restore,
+        ))
+    });
+    if let Some((r, done, restore)) = frame {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+        );
+        if done {
+            MINI.set(None);
+            let _ = KillTimer(Some(hwnd), 9);
+            if let Some(placement) = restore {
+                let _ = SetWindowPlacement(hwnd, &placement);
+            }
+            CONTROLLER.with_borrow(|cell| {
+                if let Some(v) = cell.as_ref().and_then(|c| c.CoreWebView2().ok()) {
+                    let _ = v.PostWebMessageAsString(w!("mini-settled"));
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mini_window_restores_exact_bounds() {
+        let big = RECT {
+            left: -1440,
+            top: 15,
+            right: -200,
+            bottom: 843,
+        };
+        let small = RECT {
+            right: -955,
+            bottom: 153,
+            ..big
+        };
+        assert_eq!(intermediate_bounds(big, small, 0.), big);
+        let mid = intermediate_bounds(big, small, 0.5);
+        assert!(mid.right > small.right && mid.bottom < big.bottom);
+        assert_eq!(intermediate_bounds(mid, big, 1.2), big);
+        assert_eq!(intermediate_bounds(big, small, 1.), small);
+    }
+}
 unsafe fn resize(hwnd: HWND) {
     CONTROLLER.with(|cell| {
         if let Some(ctrl) = cell.borrow().as_ref() {
@@ -60,6 +143,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     }
                 }
             });
+            LRESULT(0)
+        }
+        WM_TIMER if w.0 == 9 => {
+            advance_mini(hwnd);
             LRESULT(0)
         }
         WM_TIMER if w.0 == 8 && CLOSING.get() == 2 => {
@@ -304,6 +391,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             let folder = dir.clone();
             let mut normal = RECT::default();
             let mut mini = false;
+            let mut maximized = None;
             view.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |sender, arg| {
                     let Some(a) = arg else { return Ok(()) };
@@ -346,30 +434,66 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                                 }
                             });
                         }
-                        "mini" => {
-                            if mini {
-                                let _ = SetWindowPos(
-                                    hwnd,
-                                    Some(HWND_NOTOPMOST),
-                                    normal.left,
-                                    normal.top,
-                                    normal.right - normal.left,
-                                    normal.bottom - normal.top,
-                                    SWP_SHOWWINDOW,
-                                );
-                            } else {
-                                GetWindowRect(hwnd, &mut normal)?;
-                                let _ = SetWindowPos(
-                                    hwnd,
-                                    Some(HWND_TOPMOST),
-                                    normal.left,
-                                    normal.top,
-                                    (485. * scale) as i32,
-                                    (138. * scale) as i32,
-                                    SWP_SHOWWINDOW,
-                                );
+                        "mini" | "mini-instant" if matches!(kind, Kind::Main | Kind::Test) => {
+                            let mut from = RECT::default();
+                            GetWindowRect(hwnd, &mut from)?;
+                            let enter = !mini;
+                            if enter && MINI.with_borrow(Option::is_none) {
+                                normal = from;
+                                maximized = None;
+                                if IsZoomed(hwnd).as_bool() {
+                                    let mut placement = WINDOWPLACEMENT {
+                                        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                                        ..Default::default()
+                                    };
+                                    GetWindowPlacement(hwnd, &mut placement)?;
+                                    maximized = Some(placement);
+                                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                                }
                             }
-                            mini = !mini;
+                            let dpi = GetDpiForWindow(hwnd) as f64 / 96.;
+                            let to = if enter {
+                                RECT {
+                                    left: normal.left,
+                                    top: normal.top,
+                                    right: normal.left + (485. * dpi).round() as i32,
+                                    bottom: normal.top + (138. * dpi).round() as i32,
+                                }
+                            } else {
+                                normal
+                            };
+                            SetWindowPos(
+                                hwnd,
+                                Some(if enter { HWND_TOPMOST } else { HWND_NOTOPMOST }),
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                            )?;
+                            let animate = cmd == "mini" && SetTimer(Some(hwnd), 9, 15, None) != 0;
+                            MINI.set(Some(MiniTransition {
+                                from,
+                                to,
+                                started: Instant::now(),
+                                seconds: if !animate {
+                                    0.
+                                } else if enter {
+                                    0.32
+                                } else {
+                                    0.36
+                                },
+                                restore: if enter { None } else { maximized },
+                            }));
+                            if let Some(v) = sender {
+                                let _ = v.PostWebMessageAsString(if enter {
+                                    w!("mini-enter")
+                                } else {
+                                    w!("mini-exit")
+                                });
+                            }
+                            mini = enter;
+                            advance_mini(hwnd);
                         }
                         "exit" if CLOSING.get() == 2 => {
                             let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));

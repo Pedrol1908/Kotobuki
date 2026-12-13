@@ -247,6 +247,7 @@ header,
   display: flex;
 }
 #work {
+  position: relative;
   width: calc(100% - var(--nav));
   flex: 1;
   isolation: isolate;
@@ -308,10 +309,30 @@ aside {
   height: 16px;
 }
 nav {
+  position: relative;
+  isolation: isolate;
   min-height: 0;
   overflow: auto;
   scrollbar-width: none;
   flex: 1;
+}
+nav::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: -1;
+  height: var(--selection-height, 0);
+  background: var(--active);
+  transform: translateY(var(--selection-offset, 0));
+  opacity: var(--selection-opacity, 0);
+  border-radius: 9px;
+  transition:
+    transform 0.3s cubic-bezier(0.22, 0.8, 0.24, 1),
+    opacity 0.16s,
+    height 0.26s;
+  pointer-events: none;
 }
 nav > button {
   justify-content: flex-start;
@@ -327,7 +348,8 @@ nav > button .i {
   color: var(--red);
 }
 nav > button.active {
-  background: var(--active);
+  background: transparent;
+  text-shadow: 0 0 3px #0004;
   color: white;
   font-weight: 650;
 }
@@ -466,7 +488,7 @@ header > button {
   z-index: -2;
 }
 .hero:hover {
-  transform: translateY(-3px);
+  transform: translateY(var(--lift, -3px));
   box-shadow: var(--shadow);
 }
 .hero:active {
@@ -802,11 +824,48 @@ input[type='range']::-webkit-slider-thumb {
   border-radius: 50%;
   box-shadow: 0 1px 4px #0002;
 }
-footer input[type='range']::-webkit-slider-thumb {
-  visibility: hidden;
+footer input[type='range']::-webkit-slider-runnable-track {
+  transition: height 0.17s;
 }
-footer input[type='range']:hover::-webkit-slider-thumb {
-  visibility: visible;
+footer input[type='range']:is(:hover, :active, :focus-visible)::-webkit-slider-runnable-track {
+  height: 7px;
+  transition-duration: 0.13s;
+}
+footer input[type='range']::-webkit-slider-thumb {
+  transform: scale(0);
+  transition:
+    transform 0.17s,
+    margin 0.17s;
+}
+footer input[type='range']:is(:hover, :active, :focus-visible)::-webkit-slider-thumb {
+  transform: scale(1);
+  margin-top: -2px;
+  transition-duration: 0.13s;
+}
+footer input[type='range']:active::-webkit-slider-thumb {
+  transform: scale(1.24);
+}
+.now img,
+.card img {
+  transition:
+    transform 0.18s,
+    filter 0.18s,
+    box-shadow 0.18s;
+}
+.now:hover img,
+.card:hover img {
+  transform: scale(1.045);
+  box-shadow: 0 6px 18px #0002;
+  transition-duration: 0.26s;
+}
+#volume {
+  transition: width 0.25s ease-in-out;
+}
+@media (min-width: 1200px) {
+  .end:has([data-a='mute']:hover) #volume,
+  #volume:is(:hover, :focus-visible) {
+    width: 108px;
+  }
 }
 #volume {
   width: clamp(50px, 6vw, 112px);
@@ -815,11 +874,23 @@ footer input[type='range']:hover::-webkit-slider-thumb {
 #panel {
   border-left: 1px solid var(--line);
   background: var(--side);
-  width: min(35vw, 450px);
+  width: clamp(280px, 35vw, 450px);
   min-width: 280px;
   padding: 26px 17px 115px;
   display: flex;
   flex-direction: column;
+}
+@media (min-width: 711px) {
+  #panel {
+    position: absolute;
+    inset: 0 0 0 auto;
+  }
+  main {
+    transition: margin-right 0.28s ease-in-out;
+  }
+  #work:has(#panel:not([hidden], [inert])) main {
+    margin-right: clamp(280px, 35vw, 450px);
+  }
 }
 .panelHead,
 .modalHead {
@@ -1157,27 +1228,95 @@ textarea {
   --hover: #ffffff1c;
   --muted: #ffffffa6;
 }
-#backdrop {
+#backdrop,
+#ambient,
+#mesh,
+#vignette {
   position: absolute;
-  inset: -120px;
+  inset: 0;
+  pointer-events: none;
+}
+#backdrop {
+  z-index: -1;
+  overflow: hidden;
+  background: #15151e;
+}
+#mesh {
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.5s linear;
+}
+#backdrop[data-renderer='mesh'] #mesh {
+  opacity: 1;
+}
+#ambient {
+  inset: -12vmax;
   background-size: cover;
   background-position: center;
-  filter: blur(73px) brightness(0.52) saturate(160%);
-  z-index: -1;
+  filter: blur(6vmax) brightness(0.52) saturate(170%);
 }
-.moving #backdrop {
-  animation: flow 27s ease-in-out infinite alternate;
+#backdrop[data-renderer='mesh'] #ambient {
+  visibility: hidden;
+  transition: visibility 0s 0.51s;
 }
-@keyframes flow {
-  0% {
-    transform: translateX(-3%) scale(1.2);
+#ambient > div {
+  display: none;
+  position: absolute;
+  width: 104vmax;
+  height: 104vmax;
+  top: calc(50% - 52vmax);
+  left: calc(50% - 52vmax);
+  background: inherit;
+  mask-image: radial-gradient(closest-side, black 42%, transparent);
+  animation: drift 30s linear infinite paused;
+}
+#ambient > div:nth-child(2) {
+  left: -12%;
+  top: -35%;
+  animation-duration: 22.5s;
+}
+#ambient > div:nth-child(3) {
+  left: 26%;
+  top: 4%;
+  animation-duration: 17.5s;
+}
+#backdrop[data-renderer='layers'] #ambient > div {
+  display: block;
+}
+#backdrop.flowing #ambient > div {
+  animation-play-state: running;
+}
+@keyframes drift {
+  from {
+    transform: rotate(0) translateX(12%) scale(1.25);
   }
-  50% {
-    transform: rotate(8deg) scale(1.38);
+  to {
+    transform: rotate(360deg) translateX(12%) scale(1.25);
   }
-  100% {
-    transform: translateX(7%) rotate(-9deg) scale(1.5);
-  }
+}
+#vignette {
+  background: radial-gradient(ellipse at center, transparent 28%, #060411cf 100%);
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+#shell {
+  transition:
+    scale 0.3s cubic-bezier(0.22, 0.8, 0.24, 1),
+    opacity 0.3s;
+}
+.full #shell {
+  scale: 0.975;
+  opacity: 0.72;
+}
+footer {
+  transition:
+    left 0.3s cubic-bezier(0.22, 0.8, 0.24, 1),
+    right 0.3s cubic-bezier(0.22, 0.8, 0.24, 1),
+    bottom 0.3s,
+    background-color 0.3s,
+    color 0.3s,
+    border-radius 0.32s;
 }
 .full footer {
   left: 6%;
@@ -1203,6 +1342,10 @@ textarea {
   top: 21px;
 }
 #artwork {
+  position: relative;
+  transition:
+    translate 0.48s cubic-bezier(0.22, 0.8, 0.24, 1),
+    scale 0.48s cubic-bezier(0.22, 0.8, 0.24, 1);
   min-width: 0;
   width: min(100%, 53vh);
   justify-self: center;
@@ -1210,8 +1353,27 @@ textarea {
 #artwork > img {
   width: 100%;
   aspect-ratio: 1;
-  box-shadow: 0 15px 70px #0005;
-  border-radius: 6%;
+  border-radius: max(11px, 3%);
+  box-shadow: 0 8px 14px #0003;
+  transition:
+    transform 0.48s cubic-bezier(0.22, 0.8, 0.24, 1),
+    box-shadow 0.3s ease-in-out;
+  transform: scale(0.74);
+}
+.playing #artwork > img {
+  transform: scale(1);
+  box-shadow: 0 15px 26px rgb(0 0 0 / 0.34);
+}
+#artwork > img.leaving {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+@media (min-width: 711px) {
+  #immersive.solo #artwork {
+    translate: 25.37vw 0;
+    scale: 1.065;
+  }
 }
 .artMeta {
   margin-top: 24px;
@@ -1228,10 +1390,33 @@ textarea {
   font-size: 16px;
   margin: 3px 0 12px;
 }
-#fullLines {
-  height: calc(100vh - 170px);
+#stage {
+  position: relative;
+  height: max(1px, calc(100vh - 170px));
   min-width: 0;
+  min-height: 0;
 }
+#stage > #fullLines,
+#stage > #fullQueue {
+  position: absolute;
+  inset: 0;
+}
+#fullQueue {
+  padding-top: 20px;
+}
+#stage > [inert],
+#panel[inert],
+#immersive[inert] {
+  pointer-events: none;
+}
+#fullQueue .queueList,
+#panel .queueList {
+  position: relative;
+}
+#fullQueue .qItem.current {
+  background: #ffffff24;
+}
+
 .lyricsBody {
   position: relative;
   flex: 1;
@@ -1242,8 +1427,21 @@ textarea {
   inset: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 39vh 0 48vh;
-  mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+  padding: 0;
+  overflow-anchor: none;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(transparent, #000 8%, #000 88%, transparent);
+}
+/* Spacers scroll with the content without forcing the viewport taller. */
+.lines::before,
+.lines::after {
+  content: '';
+  display: block;
+  height: 50vh;
+}
+#panel .lines::after {
+  height: 95vh;
 }
 .line {
   display: block;
@@ -1252,8 +1450,8 @@ textarea {
   font-size: var(--size);
   font-weight: 720;
   line-height: 1.37;
-  opacity: 0.36;
-  padding: 0.42em 0.32em;
+  opacity: 0.4;
+  padding: 0.55em 0.32em;
   transition:
     opacity 0.42s,
     filter 0.3s,
@@ -1272,9 +1470,35 @@ textarea {
   transform: scale(0.92);
   filter: blur(0.7px);
 }
-.lines:hover .line {
-  filter: none;
+body[data-style='apple'] .line {
+  transition:
+    opacity 0.25s ease-in-out,
+    filter 0.12s cubic-bezier(0.33, 0, 0.2, 0.1),
+    transform 0.81s var(--line-curve, cubic-bezier(0.15, 0.8, 0.28, 1)),
+    background-color 0.18s;
 }
+body[data-style='apple'] .line:not(.active) {
+  transform: scale(0.98);
+  filter: blur(3px);
+}
+body[data-style='apple'] #fullLines .line:not(.active):not(:has(+ .active)):not(.active + .line) {
+  filter: blur(4px);
+}
+body[data-style='apple'] .lines:not(.reading) .line:not(.active):hover {
+  background: none;
+  opacity: 0.4;
+}
+.lines.reading .line,
+.lines .line:focus-visible {
+  filter: none !important;
+}
+.lines.reading .line:not(.active) {
+  opacity: 0.72;
+}
+.lines.reading .line:hover {
+  opacity: 1;
+}
+
 .line small {
   display: block;
   color: inherit;
@@ -1287,32 +1511,57 @@ textarea {
   display: inline-block;
   font-style: normal;
   white-space: pre-wrap;
-  transition: transform 0.23s;
+  transition:
+    transform 0.23s,
+    scale 0.28s,
+    filter 0.24s;
 }
 .active.line i {
   background: linear-gradient(
     90deg,
-    currentColor var(--fill, 0%),
-    color-mix(in srgb, currentColor 38%, transparent) var(--fill, 0%)
+    currentColor calc(130% * var(--progress, 0) - 30%),
+    color-mix(in srgb, currentColor 50%, transparent) calc(130% * var(--progress, 0))
   );
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 body:not([data-lift='off']) .line.active .lit {
-  transform: translateY(-0.09em);
+  transform: translateY(var(--lift, -3px));
 }
 .line.active .long {
-  scale: 1.1;
+  scale: var(--expansion, 1);
+  transition-property: transform;
 }
 .glow .active .lit {
-  filter: drop-shadow(0 0 7px currentColor);
+  filter: drop-shadow(0 0 var(--glow-size, 5px) currentColor);
+}
+#panel .line.active .lit {
+  --lift: -2px;
 }
 .countdown {
+  display: flex;
+  gap: 11px;
   position: absolute;
   left: 14px;
   bottom: 20px;
   font-weight: bold;
   pointer-events: none;
+}
+.countdown i {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: currentColor;
+}
+#panel .countdown i {
+  width: 9px;
+  height: 9px;
+}
+.countdown i:first-child {
+  transform-origin: 180% center;
+}
+.countdown i:last-child {
+  transform-origin: -80% center;
 }
 body[data-style='eva'] .line {
   font-family: 'SimSun', serif;
@@ -1323,10 +1572,10 @@ body[data-style='eva'] .line.active {
   color: #fa4425;
   transform: scaleY(1.19);
 }
-body:is([data-style='pv'], [data-style='skyline']) #immersive:has(.lyricsBody) {
+body:is([data-style='pv'], [data-style='skyline']) #immersive.showLyrics {
   grid-template-columns: 1fr;
 }
-body:is([data-style='pv'], [data-style='skyline']) #immersive:has(.lyricsBody) #artwork {
+body:is([data-style='pv'], [data-style='skyline']) #immersive.showLyrics #artwork {
   display: none;
 }
 body:is([data-style='pv'], [data-style='skyline']) #fullLines .line {
@@ -1338,7 +1587,7 @@ body:is([data-style='pv'], [data-style='skyline']) #fullLines .line:not(.active)
   opacity: 0;
 }
 body[data-style='skyline'] #backdrop {
-  filter: brightness(0.16) blur(70px);
+  filter: brightness(0.32);
 }
 body[data-style='pv'] .active.line {
   animation: var(--pv, appear) var(--pvSpeed, 1s) cubic-bezier(0.18, 0.79, 0.29, 1) both;
@@ -1753,8 +2002,26 @@ body.overlay {
   .artMeta h2 {
     font-size: 17px;
   }
-  #fullLines {
+  #stage {
     height: 100%;
+  }
+  #immersive.solo,
+  body:is([data-style='pv'], [data-style='skyline']) #immersive.showLyrics {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  #immersive.solo #stage {
+    position: absolute;
+    inset: 0;
+  }
+  #immersive.solo #artwork {
+    display: block;
+    width: min(74vw, 48vh);
+  }
+  #immersive.solo #artwork > img {
+    width: 100%;
+  }
+  #immersive.solo .artMeta {
+    margin-top: 22px;
   }
 }
 @media (max-width: 530px) {
@@ -1795,12 +2062,27 @@ body.overlay {
     height: 31px;
   }
 }
+body.resizing {
+  background: var(--side);
+}
+body.resizing :is(#immersive, #shell) {
+  opacity: 0.24;
+  transition: opacity 0.16s;
+}
+body.resizing footer {
+  transition: none;
+}
+body.resizing .now img {
+  transform: scale(0.88);
+}
 @media (max-height: 200px) {
   body:not(.overlay) #shell,
   body:not(.overlay) #immersive {
     display: none !important;
   }
   body:not(.overlay) footer {
+    background: var(--surface);
+    color: var(--fg);
     left: 0;
     right: 0;
     top: 0;
@@ -1820,8 +2102,48 @@ body.overlay {
     display: none;
   }
 }
+dialog[open],
+#suggest:not([hidden]),
+#pop:not([hidden]) {
+  animation: pop-in 0.26s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+dialog[open]::backdrop {
+  animation: veil-in 0.2s ease-out;
+}
+#suggest,
+#pop {
+  transform-origin: top left;
+}
+#toast:not([hidden]) {
+  animation: toast-in 0.24s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    scale: 0.94;
+    translate: 0 7px;
+  }
+}
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  * {
+  .line.active .lit {
+    transform: none !important;
+    scale: 1 !important;
+  }
+  *,
+  *::before,
+  *::after,
+  dialog::backdrop {
     animation: none !important;
     transition: none !important;
   }

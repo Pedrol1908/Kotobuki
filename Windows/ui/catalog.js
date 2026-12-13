@@ -834,7 +834,7 @@ async function choice(k) {
     case 'album':
     case 'artist':
     case 'similar':
-      if (!$('#immersive').hidden) full(false);
+      if (immersiveOpen) full(false);
       if (k === 'similar') return go(k, { id: t.id });
       return go('detail', { kind: k, id: k === 'album' ? album(t).id : people(t)[0].id });
     case 'move':

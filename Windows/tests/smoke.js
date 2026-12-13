@@ -77,6 +77,210 @@
       assert(!queue.length && current === -1, '清空播放队列');
     });
     await save();
+    await group('动画与定位', async () => {
+      const track = tracks.find((x) => x.local);
+      const reduced = motion.reduce.matches;
+      const metrics = (report.motion = { reduced });
+      const player = $('#immersive');
+      const frames = async (ms, onFrame) => {
+        const samples = [];
+        const start = performance.now();
+        while (performance.now() - start < ms) {
+          const time = await Promise.race([new Promise(requestAnimationFrame), wait(750)]);
+          if (!Number.isFinite(time)) throw Error('没有动画帧');
+          samples.push(time);
+          onFrame?.(time);
+        }
+        return samples;
+      };
+      const samples = [];
+      try {
+        await playSet([track, track]);
+        await until(() => lyrics.length > 0 && audio.currentTime > 0.05);
+        await toggle(false);
+        full(true);
+        await frames(400, () => samples.push(player.getBoundingClientRect().top));
+        metrics.openPositions = new Set(samples.map((x) => Math.round(x))).size;
+        assert(!player.hidden && (reduced || metrics.openPositions >= 3), '播放器自底部连续展开');
+        await wait(340);
+        assert(Math.abs(player.getBoundingClientRect().top) < 1, '播放器展开到位');
+        const cover = $('#artwork > img');
+        const small = cover.getBoundingClientRect().width;
+        assert(Math.abs(small / cover.offsetWidth - 0.74) < 0.02, '暂停时封面缩至 74%');
+        await until(() => $('#backdrop').dataset.renderer === 'mesh' || !$('#mesh').getContext('webgl'));
+        metrics.renderer = $('#backdrop').dataset.renderer;
+        const canvas = $('#mesh');
+        const gl = metrics.renderer === 'mesh' && canvas.getContext('webgl');
+        const pixels = () => {
+          if (!gl) return;
+          const bytes = new Uint8Array(4);
+          const values = [];
+          for (const x of [0.2, 0.5, 0.8])
+            for (const y of [0.25, 0.5, 0.75]) {
+              gl.readPixels(
+                Math.floor(canvas.width * x),
+                Math.floor(canvas.height * y),
+                1,
+                1,
+                gl.RGBA,
+                gl.UNSIGNED_BYTE,
+                bytes,
+              );
+              values.push(...bytes.slice(0, 3));
+            }
+          return values;
+        };
+        await toggle(true);
+        await wait(100);
+        let before;
+        await frames(50, () => {
+          before = pixels();
+        });
+        const times = await frames(1050);
+        const gaps = times
+          .slice(1)
+          .map((t, i) => t - times[i])
+          .sort((a, b) => a - b);
+        metrics.frames = times.length;
+        metrics.sampleMs = Math.round(times.at(-1) - times[0]);
+        metrics.medianMs = +gaps[Math.floor(gaps.length / 2)]?.toFixed(2);
+        metrics.p95Ms = +gaps[Math.floor(gaps.length * 0.95)]?.toFixed(2);
+        assert(reduced || times.length >= 6, '播放期间连续收到渲染帧');
+        if (gl && !reduced) {
+          let after;
+          await frames(50, () => {
+            after = pixels();
+          });
+          metrics.rgbDelta = before.reduce((s, v, i) => s + Math.abs(v - after[i]), 0);
+          assert(metrics.rgbDelta > 0 && gl.getError() === gl.NO_ERROR, '网格背景采样像素随时间变化');
+        } else assert(reduced || $('#ambient > div').getAnimations().length, '减弱动态效果或分层背景可用');
+        assert(cover.getBoundingClientRect().width > small * 1.28, '播放后封面恢复尺寸');
+        await toggle(false);
+        assert(!$('#backdrop').classList.contains('flowing'), '暂停时背景停止流动');
+        prefs.backdrop = 'still';
+        await backdrop.change('logo.png');
+        assert($('#backdrop').dataset.renderer === 'still', '静态模糊封面');
+        prefs.backdrop = 'light';
+        await backdrop.change('logo.png');
+        assert(['mesh', 'layers'].includes($('#backdrop').dataset.renderer), '流动光影背景');
+        prefs.backdrop = 'mesh';
+        await backdrop.change('logo.png');
+        lyrics = parseLyric(
+          Array.from(
+            { length: 18 },
+            (_, i) => '[' + i * 1100 + ',1000](' + i * 1100 + ',1000,0)测试歌词 ' + (i + 1),
+          ).join('\n'),
+        );
+        prefs.offset = 0;
+        seek(0);
+        redrawLines();
+        const box = $('#fullLines .lines');
+        const isCentered = () => {
+          const a = $('.active', box).getBoundingClientRect(),
+            b = box.getBoundingClientRect();
+          return (
+            Math.abs((a.top + a.bottom - b.top - b.bottom) / 2) < 2 &&
+            b.bottom < $('footer').getBoundingClientRect().top
+          );
+        };
+        assert(isCentered(), '歌词居中且视口不覆盖播放栏');
+        audio.currentTime = 1.45;
+        syncLyrics();
+        const cascades = box.getAnimations({ subtree: true }).filter((a) => a.id === 'cascade');
+        const delays = cascades.map((a) => a.effect.getTiming().delay);
+        assert(reduced || (delays.includes(0) && delays.includes(50)), '正向换行相邻歌词错开 50 毫秒');
+        assert(
+          $('.active .lit.long', box) && $('.active .lit', box).style.getPropertyValue('--progress') > 0,
+          '逐字进度和长音抬升',
+        );
+        assert(parseFloat($('.active .long', box).style.getPropertyValue('--expansion')) > 1, '长音连续膨胀');
+        const positions = [];
+        await frames(700, () => positions.push(Math.round($('.active', box).getBoundingClientRect().top)));
+        assert(reduced || new Set(positions).size > 3, '歌词逐帧位移');
+        await wait(410);
+        assert(isCentered(), '正向弹簧收敛到中心');
+        seek(0.2);
+        const reverse = box
+          .getAnimations({ subtree: true })
+          .filter((a) => a.id === 'cascade')
+          .map((a) => a.effect.getTiming().delay);
+        assert(reduced || reverse.includes(25), '反向换行错开 25 毫秒');
+        box.dispatchEvent(new WheelEvent('wheel'));
+        const saved = box.scrollTop;
+        audio.currentTime = 2.45;
+        syncLyrics();
+        assert(box.scrollTop === saved, '手动滚动暂不强制跟随');
+        manualUntil = Date.now() - 10;
+        syncLyrics();
+        assert(box.scrollTop > saved, '手动滚动后恢复跟随');
+        side('queue');
+        const opacities = [];
+        await frames(300, () => opacities.push(+getComputedStyle($('#fullQueue')).opacity));
+        metrics.queueOpacities = new Set(opacities.map((o) => o.toFixed(3))).size;
+        assert(reduced || opacities.some((v) => v > 0 && v < 1), '队列切换中间帧');
+        side('lyrics');
+        await wait(680);
+        assert(
+          !$('#fullLines').hidden && $('#fullQueue').hidden && !!$('#fullLines .active'),
+          '队列切换中途反向',
+        );
+        side('');
+        await wait(540);
+        assert(player.classList.contains('solo') && !$('#artwork').hidden, '纯封面模式');
+        side('lyrics');
+        full(false);
+        await wait(78);
+        full(true);
+        await wait(710);
+        assert(!player.hidden && !player.inert && !!$('#fullLines .active'), '关闭中途重新展开');
+        const oldLyric = $('#fullLines .active');
+        await step(1);
+        await step(-1);
+        await until(() => !!$('#fullLines .active') && $('#fullLines .active') !== oldLyric);
+        assert(
+          current === 0 && !$('#fullLines .lines').inert && $$('#artwork img').length === 1,
+          '连续切歌后歌词与封面有效',
+        );
+        full(false);
+        await wait(390);
+        assert(player.hidden && !$('#shell').inert && !$('#fullLines').childElementCount, '收起后释放歌词');
+        side('lyrics');
+        await wait(450);
+        const inspector = $('#panel .lines');
+        const focusTop =
+          $('.active', inspector).getBoundingClientRect().top - inspector.getBoundingClientRect().top;
+        assert(Math.abs(focusTop - Math.min(69.73, inspector.clientHeight * 0.24)) < 4, '侧栏歌词独立定位');
+        side('queue');
+        side('');
+        await wait(90);
+        side('queue');
+        await wait(420);
+        assert(!panel.hidden && !panel.inert && $('.queueList', panel), '侧栏收起时反向展开');
+        side('');
+      } finally {
+        prefs.offset = 0;
+        prefs.backdrop = 'mesh';
+        full(false);
+        side('');
+        clearQueue();
+      }
+    });
+    await group('迷你窗口', async () => {
+      const original = [innerWidth, innerHeight];
+      const heights = [];
+      const record = () => heights.push(innerHeight);
+      window.addEventListener('resize', record);
+      actions.mini();
+      try {
+        await until(() => innerHeight <= 200 && !document.body.classList.contains('resizing'));
+        assert(innerHeight <= 200 && $('footer').clientHeight > 0, '进入迷你窗口');
+      } finally {
+        actions.mini();
+        await until(() => innerHeight === original[1] && innerWidth === original[0]);
+        window.removeEventListener('resize', record);
+      }
+      assert(motion.reduce.matches || new Set(heights).size > 3, '迷你窗口连续缩放并恢复原尺寸');
+    });
     await group('音源包', async () => {
       let source = 'x00000000000000000000000000000000';
       const found = await providerSearch(source, 'Tone');
@@ -98,6 +302,8 @@
     });
     await group('搜索与播放', async () => {
       await go('search', { q: '海阔天空', type: 1 });
+      assert(motion.reduce.matches || page.getAnimations().some((a) => a.id === 'page'), '页面切换动画');
+      assert(!page.inert, '新页面恢复交互');
       assert(playingList.length > 0, '网易云搜索');
       assert(cover(playingList[0]), '歌曲封面元数据');
       await shot('results');
@@ -113,6 +319,7 @@
       assert(audio.currentTime > 2, '线上音频跳转');
       full(true);
       await shot('player');
+      report.motion.onlineRenderer = $('#backdrop').dataset.renderer;
       full(false);
       await toggle(false);
     });
@@ -185,7 +392,10 @@
       dialog.close();
     });
     await group('设置与离线库', async () => {
+      const obsolete = go('settings', { tab: 'lyrics' });
       await go('settings', { tab: 'eq' });
+      await obsolete;
+      assert(!page.inert && route.arg.tab === 'eq' && !$('[data-pref=pv]'), '连续导航不会覆盖最后一页');
       assert($$('[data-eq]').length === 10, '十段均衡器');
       await go('local');
       assert(playingList.length > 0, '本地库');
@@ -233,10 +443,7 @@
         await modifyList(71, 534, 'add');
         assert(requests.length === 2 && requests[1].data.trackIds === '["71","71"]', '模拟歌单 512 重试');
         await sendMessage(456, 'fixture');
-        assert(
-          requests.at(-1).mode === 'e' && requests.at(-1).data.userIds === '[456]',
-          '模拟私信请求构造',
-        );
+        assert(requests.at(-1).mode === 'e' && requests.at(-1).data.userIds === '[456]', '模拟私信请求构造');
         await like(71);
         assert(liked.has(71), '模拟收藏状态更新');
       } finally {

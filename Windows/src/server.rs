@@ -252,6 +252,12 @@ impl App {
                 include_bytes!("../licenses/NOTICES.txt"),
                 "text/plain; charset=utf-8",
             ),
+            "motion.js" => bytes(include_bytes!("../ui/motion.js"), js),
+            "backdrop.js" => bytes(include_bytes!("../ui/backdrop.js"), js),
+            "meshes.bin" => bytes(
+                include_bytes!("../../MeloXDesktop/Features/Player/Background/AppleMusicBackdrop/DesktopAppleMusicPinchMeshes.bin"),
+                "application/octet-stream",
+            ),
             "player.js" => bytes(include_bytes!("../ui/player.js"), js),
             "catalog.js" => bytes(include_bytes!("../ui/catalog.js"), js),
             "social.js" => bytes(include_bytes!("../ui/social.js"), js),

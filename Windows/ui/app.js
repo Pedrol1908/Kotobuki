@@ -119,6 +119,7 @@ const defaults = {
   offset: 0,
   lyricSize: 29,
   blur: true,
+  backdrop: 'mesh',
   beat: false,
   pv: 0,
   pvSpeed: 1,
@@ -179,9 +180,7 @@ function toast(msg, ms = 3400) {
 }
 function problem(err) {
   if (isTest)
-    rpc('test', { report: { passed: false, error: String(err.stack || err).slice(0, 320) } }).catch(
-      () => {},
-    );
+    rpc('test', { report: { passed: false, error: String(err.stack || err).slice(0, 320) } }).catch(() => {});
   toast(err.message || err, 4700);
   if (isTest) console.error(err);
 }
@@ -268,15 +267,33 @@ const navItems = {
   messages: ['chat', '私信'],
 };
 function nav() {
-  $('nav').innerHTML = Object.entries(navItems)
+  const list = $('nav'),
+    scroll = list.scrollTop;
+  list.innerHTML = Object.entries(navItems)
     .map(
       ([k, [i, t]]) =>
         `${k === 'liked' ? '<h5>音乐库</h5>' : ''}${prefs.hidden.includes(k) ? '' : `<button data-a="nav" data-v="${k}" title="${t}" class="${route.name === k ? 'active' : ''}">${icon(i)}${t}</button>`}`,
     )
     .join('');
+  list.scrollTop = scroll;
+  navSelection();
   $('#me').innerHTML =
     `<button data-a="account" class="person">${profile ? img(profile.avatarUrl, 80) : icon('user')}<b>${esc(profile?.nickname || '登录网易云音乐')}</b></button>${btn('settings', 'settings', '设置')}`;
 }
+function navSelection() {
+  const list = $('nav'),
+    active = $('.active', list);
+  if (!active) {
+    list.style.removeProperty('--selection-opacity');
+    return;
+  }
+  list.style.setProperty('--selection-opacity', 1);
+  list.style.setProperty('--selection-offset', active.offsetTop + 'px');
+  list.style.setProperty('--selection-height', active.offsetHeight + 'px');
+}
+window.addEventListener('resize', () => {
+  if (!overlay && !document.body.classList.contains('resizing')) navSelection();
+});
 function heading(title, tools = '') {
   return `<header>${historyPages.length ? btn('back', 'back', '返回') : ''}<h1>${esc(title)}</h1><div class="tools">${tools}</div></header>`;
 }
@@ -287,7 +304,7 @@ function go(name, arg = {}, replace = false) {
   }
   return render({ name, arg });
 }
-async function render(r) {
+async function render(r, backwards = false) {
   const seq = ++pageToken;
   route = r;
   selected.clear();
@@ -295,10 +312,22 @@ async function render(r) {
   pop.hidden = true;
   $('#suggest').hidden = true;
   nav();
-  $('main').scrollTop = 0;
-  page.innerHTML = heading(navItems[r.name]?.[1] || '音乐') + loading;
+  // Keep the previous frame on fast navigations. Avoid a one-frame spinner flash.
+  const begin = motion.leavePage(page, backwards);
+  page.inert = true;
+  const spinner = setTimeout(() => {
+    if (seq !== pageToken) return;
+    $('main').scrollTop = 0;
+    page.innerHTML = heading(navItems[r.name]?.[1] || '音乐') + loading;
+    motion.enterPage(page, backwards);
+  }, 160);
   try {
-    let html = await views[r.name](r.arg, seq);
+    if (r.name === 'home') {
+      await begin;
+      if (seq !== pageToken) return;
+    }
+    const html = await views[r.name](r.arg, seq);
+    await begin;
     if (seq !== pageToken) return;
     page.innerHTML = html;
     markPlaying();
@@ -306,11 +335,17 @@ async function render(r) {
     if (r.name === 'downloads') showJobs();
   } catch (e) {
     if (seq === pageToken) page.innerHTML = heading(navItems[r.name]?.[1] || '音乐') + fail(e);
+  } finally {
+    clearTimeout(spinner);
+    if (seq === pageToken) {
+      page.inert = false;
+      motion.enterPage(page, backwards);
+    }
   }
 }
 Object.assign(actions, {
   nav: (v) => go(v),
-  back: () => render(historyPages.pop() || { name: 'home', arg: {} }),
+  back: () => render(historyPages.pop() || { name: 'home', arg: {} }, true),
   reload: () => render(route),
   dismiss: () => dialog.close(),
   open: (id) => rpc('open', { id }),
@@ -337,8 +372,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener(
   'error',
   (e) => {
-    if (e.target instanceof HTMLImageElement && !e.target.src.endsWith('logo.png'))
-      e.target.src = 'logo.png';
+    if (e.target instanceof HTMLImageElement && !e.target.src.endsWith('logo.png')) e.target.src = 'logo.png';
   },
   true,
 );
@@ -360,7 +394,7 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     if (dialog.open) return;
-    if (!$('#immersive').hidden) full(false);
+    if (immersiveOpen) full(false);
     else if (!panel.hidden) side('');
     else $('#suggest').hidden = true;
   }

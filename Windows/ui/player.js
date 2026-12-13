@@ -21,6 +21,7 @@ let audio = new Audio(),
   dragging = false,
   originalQueue = null,
   sideMode = '',
+  immersiveOpen = false,
   previousVol = 0.6,
   skipAfter = 0;
 let channel = new BroadcastChannel('Kotobuki'),
@@ -61,6 +62,27 @@ function audioGraph() {
 }
 function initPlayer() {
   window.chrome?.webview?.addEventListener('message', async ({ data }) => {
+    if (data === 'mini-enter' || data === 'mini-exit') {
+      document.body.classList.toggle('compact', data === 'mini-enter');
+      document.body.classList.add('resizing');
+      return;
+    }
+    if (data === 'mini-settled') {
+      document.body.classList.remove('resizing');
+      const compact = document.body.classList.contains('compact');
+      motion.animate(
+        compact ? $('footer') : immersiveOpen ? $('#immersive') : $('#shell'),
+        'mini',
+        [
+          { opacity: 0.56, scale: 0.975 },
+          { opacity: 1, scale: 1 },
+        ],
+        160,
+        'ease-out',
+      );
+      if (!compact) window.dispatchEvent(new Event('resize'));
+      return;
+    }
     if (data !== 'shutdown') return;
     try {
       await Promise.allSettled([persist(true), reportEnd()]);
@@ -107,14 +129,29 @@ function initPlayer() {
     if (!audio.paused || overlay) return;
     broadcast();
   }, 700);
-  const animate = () => {
+  let lastTimePaint = 0;
+  const animate = (time = 0) => {
     if (!audio.paused) {
       syncLyrics();
-      updateTime();
+      if (time - lastTimePaint >= 1000 / 60 - 1) {
+        lastTimePaint = time;
+        updateTime();
+      }
+      backdrop.frame(time);
     }
     frame = requestAnimationFrame(animate);
   };
   animate();
+  let layout;
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(layout);
+    layout = requestAnimationFrame(() => {
+      if (innerHeight <= 200 || document.body.classList.contains('resizing')) return;
+      for (const box of $$('.lines')) box.focusIndex = undefined;
+      syncLyrics(true);
+      backdrop.resize();
+    });
+  });
 }
 function renderBar() {
   let t = nowTrack();
@@ -141,11 +178,27 @@ function renderBar() {
   barState();
 }
 function barState() {
-  $$('[data-a="toggle"]').forEach(
-    (b) => (b.innerHTML = buffering ? '<i class="spinner"></i>' : icon(audio.paused ? 'play' : 'pause')),
-  );
+  const playing = !audio.paused;
+  const changed = playing !== document.body.classList.contains('playing');
+  document.body.classList.toggle('playing', playing);
+  const symbol = buffering ? 'wait' : playing ? 'pause' : 'play';
+  for (const b of $$('[data-a="toggle"]')) {
+    if (b.dataset.symbol === symbol) continue;
+    const was = b.dataset.symbol;
+    b.dataset.symbol = symbol;
+    b.innerHTML = buffering ? '<i class="spinner"></i>' : icon(symbol);
+    if (was)
+      motion.animate(
+        b.firstElementChild,
+        'transport',
+        [{ opacity: 0.2, scale: 0.55 }, { opacity: 1, scale: 1.1, offset: 0.65 }, { scale: 1 }],
+        200,
+      );
+  }
+  if (changed && immersiveOpen) bounceArt(playing);
   $('.sideLyrics')?.classList.toggle('on', sideMode === 'lyrics');
   $('.sideQueue')?.classList.toggle('on', sideMode === 'queue');
+  backdrop.playing(playing);
   if (navigator.mediaSession) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
   web(!audio.paused && prefs.awake ? 'awake' : 'sleep');
 }
@@ -159,15 +212,15 @@ function updateTime() {
   if (dragging || !$('#position')) return;
   const n = audio.currentTime || resumeAt,
     len = duration();
-  $('#elapsed').textContent = fmt(n);
-  $('#length').textContent = fmt(len);
-  let slider = $('#position');
-  slider.value = len ? (n * 10000) / len : 0;
-  paintSlider(slider);
-  if (prefs.beat && analyser && !$('#immersive').hidden) {
-    let spectrum = new Uint8Array(7);
-    analyser.getByteFrequencyData(spectrum);
-    $('#backdrop').style.opacity = 0.58 + spectrum[2] / 700;
+  const elapsed = $('#elapsed'),
+    length = $('#length');
+  if (elapsed.textContent !== fmt(n)) elapsed.textContent = fmt(n);
+  if (length.textContent !== fmt(len)) length.textContent = fmt(len);
+  const slider = $('#position');
+  const value = len ? Math.round((n * 10000) / len) : 0;
+  if (+slider.value !== value) {
+    slider.value = value;
+    paintSlider(slider);
   }
 }
 function volume(n) {
@@ -186,8 +239,9 @@ async function toggle(want = audio.paused) {
     if (buffering) {
       tokenPlay++;
       buffering = false;
-      barState();
     }
+    // pause() changes paused synchronously but posts the event later.
+    barState();
     return;
   }
   if (!nowTrack()) return toast('先选择一首歌曲');
@@ -537,10 +591,7 @@ async function shuffled(list, keep = -1) {
   if (start > 0) remote.push(...remote.splice(0, start));
   let i = 0,
     j = 0;
-  return [
-    ...(keep >= 0 ? [list[keep]] : []),
-    ...rest.map((t) => (isOnline(t) ? remote[i++] : offline[j++])),
-  ];
+  return [...(keep >= 0 ? [list[keep]] : []), ...rest.map((t) => (isOnline(t) ? remote[i++] : offline[j++]))];
 }
 async function playSet(list, at = 0, shuffle = false) {
   if (!list.length) return toast('列表为空');
@@ -632,7 +683,8 @@ function parseLyric(text = '') {
         (m) => ({ at: +m[1] + offset, len: +m[2], text: m[3] }),
       );
       let txt = words.length ? words.map((x) => x.text).join('') : y[3];
-      if (txt.trim()) lines.push({ at: +y[1] + offset, len: +y[2], text: txt, words });
+      if (txt.trim())
+        lines.push({ at: +y[1] + offset, len: +y[2], text: txt, words, timed: words.length > 0 });
       continue;
     }
     let stamps = [...line.matchAll(/\[(\d+):(\d+)(?:[.:](\d+))?\]/g)];
@@ -706,11 +758,27 @@ async function loadLyrics(t) {
   lineIndex = -1;
   manualUntil = 0;
   lyricTrack = t.id;
-  redrawLines();
+  // Fade the prior song out while the new line timings are fetched.
+  for (const box of $$('.lines')) {
+    box.inert = true;
+    box.style.opacity = 0;
+    motion.animate(box, 'old-lyrics', [{ opacity: 1 }, { opacity: 0 }], 180, 'ease-in-out');
+  }
+  syncLyrics(true);
   let value = await lyricData(t).catch(() => ({}));
   if (t.id !== nowTrack()?.id || lyricTrack !== t.id) return;
   lyrics = decodeLyrics(value);
   redrawLines();
+  for (const box of $$('.lines'))
+    motion.animate(
+      box,
+      'new-lyrics',
+      [
+        { opacity: 0, scale: 0.98 },
+        { opacity: 1, scale: 1 },
+      ],
+      300,
+    );
 }
 function lyricHTML() {
   if (!lyrics.length) return empty(nowTrack() ? '暂无同步歌词' : '选择一首歌曲开始播放');
@@ -729,14 +797,28 @@ function lyricHTML() {
       return `<button class="line" data-a="line" data-v="${i}"><span>${prefs.word ? units.map((w) => `<i data-at="${w.at}" data-len="${w.len}">${esc(w.text)}</i>`).join('') : esc(l.text)}</span>
     ${prefs.roma && l.roma ? `<small>${esc(l.roma)}</small>` : ''}${prefs.translate && l.translation ? `<small>${esc(l.translation)}</small>` : ''}</button>`;
     })
-    .join('')}</div><div class="countdown"></div>`;
+    .join('')}</div><div class="countdown" aria-hidden="true" hidden><i></i><i></i><i></i></div>`;
 }
 function redrawLines() {
-  for (let el of $$('.lyricsBody')) {
+  for (let el of $$('.lyricsBody:not([hidden])')) {
+    if (el.closest('[inert]')) continue;
+    el.renderedLyrics = lyrics;
     el.innerHTML = lyricHTML();
     let box = $('.lines', el);
     if (box) {
-      box.onwheel = () => (manualUntil = Date.now() + 3200);
+      const manual = () => {
+        manualUntil = Date.now() + 3200;
+        box.classList.add('reading');
+        for (const a of box.getAnimations({ subtree: true })) if (a.id === 'cascade') a.cancel();
+      };
+      box.onwheel = manual;
+      box.ontouchmove = manual;
+      box.onpointermove = () => {
+        box.classList.add('reading');
+        clearTimeout(box.readTimer);
+        box.readTimer = setTimeout(() => box.classList.remove('reading'), 1500);
+      };
+      box.onpointerleave = () => box.classList.remove('reading');
       box.oncontextmenu = (e) => {
         let b = e.target.closest('.line');
         if (b) {
@@ -769,30 +851,34 @@ function syncLyrics(force = false) {
     if (!overlay)
       web('title:' + ((prefs.systemLyrics && lyrics[index]?.text) || nowTrack()?.name || 'MeloX'));
   }
-  for (let box of $$('.lines')) {
-    const active = box.children[index],
-      line = lyrics[index],
-      next = lyrics[index + 1];
-    const gap = next ? next.at - (line ? line.at + line.len : 0) : 0;
-    let note = box.nextElementSibling,
-      secs = next ? Math.ceil((next.at - pos) / 1000) : 0;
-    note.textContent = gap >= 4500 && secs > 0 && secs <= Math.ceil(gap / 1000) ? `●  ●  ●    ${secs}` : '';
+  // Only the visual scroll starts early. System lyrics, seek and the
+  // syllable gradient stay on the audio clock.
+  const next = lyrics[index + 1];
+  const early =
+    !force &&
+    !audio.paused &&
+    prefs.style === 'apple' &&
+    !motion.reduce.matches &&
+    next &&
+    next.at - pos <= 100;
+  const target = early ? index + 1 : index;
+  for (const box of $$('.lines')) {
+    if (box.closest('[hidden],[inert]')) continue;
+    const active = box.children[index];
+    const line = lyrics[index];
+    if (follow) box.classList.remove('reading');
     if (changed || force || follow) {
-      $('.active', box)?.classList.remove('active');
-      active?.classList.add('active');
-      if (!manualUntil && active)
-        box.scrollTo({
-          top: active.offsetTop + active.offsetHeight * 0.5 - box.clientHeight * 0.46,
-          behavior: force ? 'instant' : 'smooth',
-        });
+      const old = $('.active', box);
+      if (old !== active) {
+        old?.classList.remove('active');
+        active?.classList.add('active');
+      }
     }
-    if (!active || !prefs.word) continue;
-    for (let w of active.querySelectorAll('i')) {
-      let t = (pos - +w.dataset.at) / Math.max(1, +w.dataset.len);
-      w.style.setProperty('--fill', `${Math.min(100, Math.max(0, t * 100))}%`);
-      w.classList.toggle('lit', t >= 0 && t <= 1);
-      w.classList.toggle('long', t >= 0 && t <= 1 && +w.dataset.len >= 670);
+    if (box.focusIndex !== target || force || follow) {
+      motion.focus(box, target, force || !!follow, manualUntil);
     }
+    motion.interlude(box.nextElementSibling, pos, line ? line.at + line.len : 0, next?.at);
+    motion.words(active, pos, changed || force);
   }
   if (
     changed &&
@@ -822,63 +908,190 @@ function startOverlay() {
   for (let k of ['prev', 'toggle', 'next']) actions[k] = () => channel.postMessage(k);
   channel.onmessage = ({ data }) => {
     if (!data || typeof data !== 'object') return;
-    $('#floating').innerHTML =
-      `<b>${esc(data.line?.text || data.name || 'Kotobuki')}</b><small>${esc(data.line?.translation || data.next || '')}</small>`;
+    const text = `<b>${esc(data.line?.text || data.name || 'Kotobuki')}</b><small>${esc(data.line?.translation || data.next || '')}</small>`;
+    const floating = $('#floating');
+    if (floating.innerHTML !== text) {
+      floating.innerHTML = text;
+      motion.animate(
+        floating,
+        'line',
+        [
+          { opacity: 0.2, translate: '0 9px' },
+          { opacity: 1, translate: '0 0' },
+        ],
+        300,
+      );
+    }
     $('[data-a=toggle]').innerHTML = icon(data.playing ? 'pause' : 'play');
     document.documentElement.style.setProperty('--opacity', data.opacity);
   };
   send();
   setInterval(send, 1200);
 }
+function bounceArt(playing) {
+  const img = $('#artwork > img');
+  if (!img) return;
+  motion.animate(
+    img,
+    'bounce',
+    [
+      { scale: 1, easing: 'ease-out' },
+      { scale: 1.055, offset: 170 / 590, easing: 'cubic-bezier(.22,1.45,.35,1)' },
+      { scale: 1 },
+    ],
+    playing ? 590 : 0,
+    'linear',
+  );
+}
 function renderArt() {
-  let t = nowTrack(),
+  const t = nowTrack(),
     src = imgUrl(cover(t), 800);
-  $('#backdrop').style.backgroundImage = `url(${JSON.stringify(src)})`;
-  $('#artwork').innerHTML =
-    `${img(cover(t), 800)}<div class="artMeta"><h2>${esc(t?.name || 'Kotobuki')}</h2><span>${esc(artist(t))}</span>
- <div class="row">${pill('quality', levels[activeSource?.level] || activeSource?.level || levels[prefs.quality])}${isOnline(t) ? btn('like', 'heart', '喜欢', t.id, liked.has(t.id) ? 'on' : '') + btn('comment', 'chat', '评论', t.id) : ''}${btn('currentMore', 'more', '歌曲菜单')}</div></div>`;
-  $('#floatButtons').innerHTML =
-    btn('full', 'close', '退出沉浸模式') +
-    pill('style', '歌词样式') +
-    btn('floating', 'lyrics', '桌面歌词') +
-    btn('fullscreen', 'expand', '全屏');
+  const root = $('#artwork');
+  let image = $('img', root);
+  if (!image || image.getAttribute('src') !== src) {
+    const old = image?.naturalWidth ? image : $('img.leaving', root) || image;
+    if (old !== image) image.remove();
+    image = document.createElement('img');
+    image.alt = '';
+    image.src = src;
+    // Keep the last decoded cover in place while the next cover loads.
+    if (old && immersiveOpen) {
+      root.prepend(image);
+      image.style.opacity = 0;
+      const reveal = () => {
+        if (root.firstElementChild !== image) return;
+        image.style.opacity = '';
+        motion.animate(image, 'cover-in', [{ opacity: 0 }, { opacity: 1 }], 480, 'ease-in-out', 0, () =>
+          old.remove(),
+        );
+        motion.animate(old, 'cover-out', [{ opacity: 1 }, { opacity: 0 }], 480, 'ease-in-out');
+      };
+      for (const a of old.getAnimations()) if (a.id === 'cover-in') a.cancel();
+      old.classList.add('leaving');
+      old.style.opacity = '';
+      for (const stale of $$('img', root).slice(2)) stale.remove();
+      image.decode().then(reveal, reveal);
+    } else root.replaceChildren(image);
+    if (immersiveOpen && !audio.paused) bounceArt(true);
+  }
+  if (immersiveOpen) backdrop.change(src);
+  const meta = $('.artMeta', root) || document.createElement('div');
+  meta.className = 'artMeta';
+  const key = String(t?.id ?? '');
+  const changed = meta.dataset.track !== key;
+  meta.dataset.track = key;
+  meta.innerHTML = `<h2>${esc(t?.name || 'Kotobuki')}</h2><span>${esc(artist(t))}</span>
+ <div class="row">${pill('quality', levels[activeSource?.level] || activeSource?.level || levels[prefs.quality])}${isOnline(t) ? btn('like', 'heart', '喜欢', t.id, liked.has(t.id) ? 'on' : '') + btn('comment', 'chat', '评论', t.id) : ''}${btn('currentMore', 'more', '歌曲菜单')}</div>`;
+  root.append(meta);
+  if (changed && immersiveOpen)
+    motion.animate(
+      meta,
+      'track',
+      [
+        { opacity: 0, translate: '0 10px' },
+        { opacity: 1, translate: '0 0' },
+      ],
+      300,
+    );
+  if (!$('#floatButtons').childElementCount)
+    $('#floatButtons').innerHTML =
+      btn('full', 'close', '退出沉浸模式') +
+      pill('style', '歌词样式') +
+      btn('floating', 'lyrics', '桌面歌词') +
+      btn('fullscreen', 'expand', '全屏');
 }
 function full(show = true) {
-  $('#immersive').hidden = !show;
+  if (immersiveOpen === show) return;
+  immersiveOpen = show;
+  const player = $('#immersive');
+  const shell = $('#shell');
+  shell.inert = show;
   document.body.classList.toggle('full', show);
+  sideMode = show ? 'lyrics' : '';
+  motion.layer(player, show, 'player', false, () => {
+    if (!show) {
+      for (const el of [$('#fullLines'), $('#fullQueue')]) {
+        el.hidden = true;
+        el.renderedLyrics = null;
+        el.replaceChildren();
+      }
+      backdrop.stop();
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    }
+  });
   if (show) {
     renderArt();
-    $('#fullLines').className = 'lyricsBody';
-    redrawLines();
-  } else {
-    $('#fullLines').className = '';
-    $('#fullLines').replaceChildren();
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (!audio.paused) bounceArt(true);
+    manualUntil = 0;
   }
   updatePanel();
+  barState();
 }
 function side(mode) {
   sideMode = mode;
+  manualUntil = 0;
   updatePanel();
   barState();
 }
 function updatePanel() {
-  if (!$('#immersive').hidden) {
-    if (sideMode === 'queue') {
-      $('#fullLines').className = 'queueBody';
-      $('#fullLines').innerHTML = queueHTML();
-    } else if (!$('#fullLines').classList.contains('lyricsBody')) {
-      $('#fullLines').className = 'lyricsBody';
-      redrawLines();
+  const lines = $('#fullLines'),
+    list = $('#fullQueue');
+  if (immersiveOpen) {
+    const alternate =
+      !!sideMode &&
+      ((!list.hidden && !list.inert && sideMode === 'lyrics') ||
+        (!lines.hidden && !lines.inert && sideMode === 'queue'));
+    const needLines =
+      sideMode === 'lyrics' &&
+      (lines.hidden || lines.inert || !lines.childElementCount || lines.renderedLyrics !== lyrics);
+    $('#immersive').classList.toggle('solo', !sideMode);
+    $('#immersive').classList.toggle('showLyrics', sideMode === 'lyrics');
+    motion.layer(lines, sideMode === 'lyrics', 'lyrics', alternate, () => {
+      if (lines.hidden) {
+        lines.renderedLyrics = null;
+        lines.replaceChildren();
+      }
+    });
+    motion.layer(list, sideMode === 'queue', 'queue', alternate, () => {
+      if (list.hidden) list.replaceChildren();
+    });
+    if (needLines) redrawLines();
+    if (sideMode === 'queue') list.innerHTML = queueHTML();
+  }
+  const visible = !!sideMode && !immersiveOpen;
+  motion.layer(panel, visible, 'side', false, () => {
+    if (panel.hidden) panel.replaceChildren();
+  });
+  if (visible) {
+    const changed = panel.dataset.mode !== sideMode;
+    panel.dataset.mode = sideMode;
+    if (
+      changed ||
+      !panel.childElementCount ||
+      sideMode === 'queue' ||
+      $('.lyricsBody', panel)?.renderedLyrics !== lyrics
+    ) {
+      panel.innerHTML =
+        `<div class="panelHead"><h2>${sideMode === 'queue' ? '播放队列' : '同步歌词'}</h2>${sideMode === 'lyrics' ? btn('style', 'settings', '歌词样式') + btn('floating', 'mini', '桌面歌词') : ''}${btn('hidePanel', 'close', '收起')}</div>` +
+        (sideMode === 'queue' ? queueHTML() : '<div class="lyricsBody"></div>');
+      if (sideMode === 'lyrics') redrawLines();
+      if (changed)
+        motion.animate(
+          panel.lastElementChild,
+          'alternate',
+          [
+            { opacity: 0, scale: 0.92 },
+            { opacity: 1, scale: 1 },
+          ],
+          440,
+        );
     }
   }
-  panel.hidden = !sideMode || !$('#immersive').hidden;
-  panel.innerHTML = panel.hidden
-    ? ''
-    : `<div class="panelHead"><h2>${sideMode === 'queue' ? '播放队列' : '同步歌词'}</h2>${sideMode === 'lyrics' ? btn('style', 'settings', '歌词样式') + btn('floating', 'mini', '桌面歌词') : ''}${btn('hidePanel', 'close', '收起')}</div>` +
-      (sideMode === 'queue' ? queueHTML() : '<div class="lyricsBody"></div>');
-  if (!panel.hidden && sideMode === 'lyrics') redrawLines();
-  if (sideMode === 'queue') $('.queueList .current')?.scrollIntoView({ block: 'center' });
+  if (sideMode === 'queue') {
+    const box = $('.queueList', immersiveOpen ? list : panel),
+      selected = box?.querySelector('.current');
+    if (selected) box.scrollTop = selected.offsetTop - (box.clientHeight - selected.offsetHeight) / 2;
+  }
 }
 function queueHTML() {
   return `<div class="row queueTools"><small>${queue.length} 首</small>${pill('similarToggle', '相似续播', '', '', prefs.similar ? 'chosen' : '')}${pill('clearQueue', '清空')}</div><div class="queueList">${queue.map((t, i) => `<div class="qItem ${i === current ? 'current' : ''}" draggable="true" data-a="queued" data-v="${i}">${icon('queue')}${img(cover(t), 100)}<div class="title"><b>${esc(t.name)}</b><small>${esc(artist(t))}</small></div>${btn('dequeue', 'close', '移除', i)}</div>`).join('')}</div>`;
@@ -966,20 +1179,16 @@ Object.assign(actions, {
     persist();
     shareQueue();
   },
-  mini: () => web('mini'),
+  mini: () => web(motion.reduce.matches ? 'mini-instant' : 'mini'),
   floating: () => web('lyrics'),
-  full: () => {
-    sideMode = '';
-    full($('#immersive').hidden);
-    barState();
-  },
+  full: () => full(!immersiveOpen),
   fullscreen: () =>
     document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(),
   queue: () => side(sideMode === 'queue' ? '' : 'queue'),
   lyrics: () => side(sideMode === 'lyrics' ? '' : 'lyrics'),
   hidePanel: () => side(''),
   queued: (i) => play(+i),
-  line: (i) => seek(lyrics[+i].at / 1000),
+  line: (i) => lyrics[+i] && seek(lyrics[+i].at / 1000),
   similarToggle: () => {
     prefs.similar = !prefs.similar;
     persist();

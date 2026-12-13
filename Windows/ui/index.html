@@ -32,9 +32,16 @@
       </div>
     </div>
     <section id="immersive" hidden>
-      <div id="backdrop"></div>
+      <div id="backdrop" aria-hidden="true">
+        <div id="ambient"><div></div><div></div><div></div></div>
+        <canvas id="mesh"></canvas>
+        <div id="vignette"></div>
+      </div>
       <div id="artwork"></div>
-      <div id="fullLines"></div>
+      <div id="stage">
+        <div id="fullLines" class="lyricsBody" hidden></div>
+        <div id="fullQueue" class="queueBody" hidden></div>
+      </div>
       <div id="floatButtons"></div>
     </section>
     <footer></footer>
@@ -43,6 +50,8 @@
     <dialog><div id="modal"></div></dialog>
     <div id="toast" role="status" hidden></div>
     <script src="app.js"></script>
+    <script src="motion.js"></script>
+    <script src="backdrop.js"></script>
     <script src="player.js"></script>
     <script src="catalog.js"></script>
     <script src="social.js"></script>

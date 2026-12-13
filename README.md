@@ -1,6 +1,6 @@
 # Kotobuki · MeloX for Windows
 
-**[下载 Windows x64 预览版 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.1.0/Kotobuki-Windows-x64.exe)**　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
+**[下载 Windows x64 预览版 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.2.0/Kotobuki-Windows-x64.exe)**　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
 
 Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windows 移植版。基于北京时间 2026 年 12 月 12 日的 [`0b5ee73`](https://github.com/youshen2/MeloX/commit/0b5ee73a9d0adfc4e35620059c90db033efa0460)，保留原始提交历史和 Apple 平台工程。[GitHub fork](https://github.com/Pedrol1908/MeloX) 单独保留上游基线。
 
@@ -22,9 +22,18 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 | 歌词、队列、迷你窗口、沉浸窗口 | L、Q、M、F |
 | 搜索、关闭面板 | Ctrl + F、Esc |
 
+## 0.2.0 播放器动画
+
+点击底栏封面或按 F 展开播放器，按 L、Q 在歌词、队列与纯封面之间切换。暂停时封面缩小，恢复时回弹。按 M 可在主窗口和置顶迷你窗口之间切换。
+
+- 「设置 → 播放」可选择封面流体网格、流动光影或模糊封面。流体网格使用 [上游原始网格](MeloXDesktop/Features/Player/Background/AppleMusicBackdrop) 和 WebGL。关闭「背景随播放流动」可固定背景。WebGL 或封面纹理不可用时会切到分层背景。
+- 「歌词样式 → 流动歌词」采用弹簧换行、按方向逐行错开、逐字高亮和长音缩放。滚动查看别的歌词后会自动恢复跟随。
+- 程序遵循 Windows 的「动画效果」设置。若展开和滚动都是瞬间完成，可在 Windows 11 的「设置 → 辅助功能 → 视觉效果」检查该选项。
+- Windows 用 WebView2 和 Win32 重现上游的动效，字体、画面合成、驱动及刷新率会影响结果。[动画实现与验证范围](Windows/MOTION.md)
+
 ## 版本范围
 
-0.1.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、播客列表、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。自动混音使用 Windows 端的节拍估算。Apple Watch、实时活动、灵动岛及 Core ML 等平台能力没有原样迁移。详见 [166 项上游功能对照](Windows/PORTING.md)。
+0.2.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、播客列表、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。自动混音使用 Windows 端的节拍估算。Apple Watch、实时活动、灵动岛及 Core ML 等平台能力没有原样迁移。详见 [166 项上游功能对照](Windows/PORTING.md)。
 
 - 设置、播放快照、音乐索引和 WebView2 用户数据位于 `%LOCALAPPDATA%\Kotobuki`。网易云会话使用 Windows DPAPI 按当前用户加密。播放器历史、音乐路径和偏好是本地明文数据。
 - 下载目录为 `%USERPROFILE%\Music\Kotobuki`。只导入信任的音乐源包。外部音源收到使用该音源时的搜索词和相应请求。

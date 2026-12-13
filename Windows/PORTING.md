@@ -1,6 +1,6 @@
 # Windows 功能核对
 
-核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。
+核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。0.2.0 播放器动画详见[动效对照和验证方法](MOTION.md)。
 
 - **已实测** 表示至少验证了表中所列路径。**已接入** 表示有对应代码，仍需进一步操作验证。
 - **部分验证** 和 **待联测** 表示还有账号、服务、设备或交互没有覆盖。
@@ -87,7 +87,7 @@
 | 75 | 高清环绕声 | 部分验证 | player.js | 七档音质可选。最终返回值、试听长度、解码与多声道效果取决于授权、设备与 WebView2。 |
 | 76 | 沉浸环绕声 | 部分验证 | player.js | 七档音质可选。最终返回值、试听长度、解码与多声道效果取决于授权、设备与 WebView2。 |
 | 77 | 超清母带 | 部分验证 | player.js | 七档音质可选。最终返回值、试听长度、解码与多声道效果取决于授权、设备与 WebView2。 |
-| 78 | 迷你播放器 | 替代实现 | desktop.rs、style.css | 置顶缩小窗口及响应式横竖布局。 |
+| 78 | 迷你播放器 | 已实测 | desktop.rs、style.css | 置顶窗口连续缩放和恢复原始尺寸。多屏切换仍需实机验证。 |
 | 79 | 竖屏播放器 | 替代实现 | desktop.rs、style.css | 置顶缩小窗口及响应式横竖布局。 |
 | 80 | 横屏播放器 | 替代实现 | desktop.rs、style.css | 置顶缩小窗口及响应式横竖布局。 |
 | 81 | 播放队列 | 部分验证 | player.js | 队列、插队、拖排与云随机排序。测试重复项保留和队列侧栏。 |
@@ -109,10 +109,10 @@
 | 97 | 歌曲速度匹配 | 替代实现 | player.js | Web Audio 双播放器交叉淡化与低频节拍估算，限幅调速，不含上游 Core ML 模型。 |
 | 98 | 10 段图形均衡器 | 部分验证 | player.js、social.js | 31 Hz 到 16 kHz 十段滤波及七种预设，验证控件数量，未做声学测量。 |
 | 99 | 均衡器预设 | 部分验证 | player.js、social.js | 31 Hz 到 16 kHz 十段滤波及七种预设，验证控件数量，未做声学测量。 |
-| 100 | 流动光影背景 | 替代实现 | style.css、player.js、desktop.rs | 动态模糊封面、随低频变化的亮度和 Windows 屏幕常亮。 |
-| 101 | 模糊封面背景 | 替代实现 | style.css、player.js、desktop.rs | 动态模糊封面、随低频变化的亮度和 Windows 屏幕常亮。 |
-| 102 | 重拍暗角 | 替代实现 | style.css、player.js、desktop.rs | 动态模糊封面、随低频变化的亮度和 Windows 屏幕常亮。 |
-| 103 | 播放器屏幕常亮 | 替代实现 | style.css、player.js、desktop.rs | 动态模糊封面、随低频变化的亮度和 Windows 屏幕常亮。 |
+| 100 | 流动光影背景 | 替代实现 | backdrop.js、style.css、desktop.rs | 原始网格与 WebGL、光影、静态模糊、低频暗角和 Windows 屏幕常亮。 |
+| 101 | 模糊封面背景 | 替代实现 | backdrop.js、style.css、desktop.rs | 原始网格与 WebGL、光影、静态模糊、低频暗角和 Windows 屏幕常亮。 |
+| 102 | 重拍暗角 | 替代实现 | backdrop.js、style.css、desktop.rs | 原始网格与 WebGL、光影、静态模糊、低频暗角和 Windows 屏幕常亮。 |
+| 103 | 播放器屏幕常亮 | 替代实现 | backdrop.js、style.css、desktop.rs | 原始网格与 WebGL、光影、静态模糊、低频暗角和 Windows 屏幕常亮。 |
 | 104 | 歌曲下载 | 待联测 | library.rs、catalog.js | 单曲、多选、整页批量和音质设置。仅使用授权下载地址，拒绝试听片段。未做账号下载联测。 |
 | 105 | 歌曲多选下载 | 待联测 | library.rs、catalog.js | 单曲、多选、整页批量和音质设置。仅使用授权下载地址，拒绝试听片段。未做账号下载联测。 |
 | 106 | 歌单批量下载 | 待联测 | library.rs、catalog.js | 单曲、多选、整页批量和音质设置。仅使用授权下载地址，拒绝试听片段。未做账号下载联测。 |
@@ -128,16 +128,16 @@
 | 116 | 伪逐字歌词 | 已实测 | player.js | 多时间戳 LRC、YRC、译文对齐，逐行时间可生成估算字级时间。 |
 | 117 | 翻译歌词 | 已实测 | player.js | 多时间戳 LRC、YRC、译文对齐，逐行时间可生成估算字级时间。 |
 | 118 | 罗马音歌词 | 已接入 | player.js、style.css | 可选罗马音及跟随滚动的流动歌词。 |
-| 119 | Apple Music 样式歌词 | 已接入 | player.js、style.css | 可选罗马音及跟随滚动的流动歌词。 |
+| 119 | Apple Music 样式歌词 | 已实测 | motion.js、player.js、style.css | 正反向逐行弹簧、时间轴高亮、长音膨胀和手动滚动后跟随。 |
 | 120 | EVA 样式歌词 | 替代实现 | player.js、style.css | EVA、18 种原创 CSS 文字动效和天际布局，独立实现。 |
 | 121 | 文字 PV 歌词 | 替代实现 | player.js、style.css | EVA、18 种原创 CSS 文字动效和天际布局，独立实现。 |
 | 122 | 全屏天际歌词 | 替代实现 | player.js、style.css | EVA、18 种原创 CSS 文字动效和天际布局，独立实现。 |
-| 123 | 逐字歌词高光 | 部分验证 | player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
-| 124 | 按词抬升 | 部分验证 | player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
-| 125 | 按字抬升 | 部分验证 | player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
-| 126 | 逐字歌词辉光 | 部分验证 | player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
-| 127 | 长音膨胀 | 部分验证 | player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
-| 128 | 前奏与间奏倒计时 | 部分验证 | player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
+| 123 | 逐字歌词高光 | 部分验证 | motion.js、player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
+| 124 | 按词抬升 | 部分验证 | motion.js、player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
+| 125 | 按字抬升 | 部分验证 | motion.js、player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
+| 126 | 逐字歌词辉光 | 部分验证 | motion.js、player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
+| 127 | 长音膨胀 | 部分验证 | motion.js、player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
+| 128 | 前奏与间奏倒计时 | 部分验证 | motion.js、player.js、style.css | 按时间渲染高光、抬升、辉光、长音和间奏倒计时，未逐帧匹配 Apple 渲染。 |
 | 129 | 歌词跳转 | 部分验证 | player.js | 点击定位、右键复制、自动跟随和提前量。验证本地、线上播放进度与歌词。 |
 | 130 | 歌词分享 | 部分验证 | player.js | 点击定位、右键复制、自动跟随和提前量。验证本地、线上播放进度与歌词。 |
 | 131 | 歌词自动跟随 | 部分验证 | player.js | 点击定位、右键复制、自动跟随和提前量。验证本地、线上播放进度与歌词。 |
