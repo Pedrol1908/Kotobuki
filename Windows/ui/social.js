@@ -826,7 +826,7 @@ function settingsChange(e) {
 document.addEventListener('input', settingsChange);
 async function checkUpdate(manual) {
   const d = await rpc('updates');
-  if (d.tag && d.tag.replace(/^v/, '') !== version)
+  if (d.tag && d.tag.replace(/^(?:windows-)?v/, '') !== version)
     modal('发现新版本 ' + d.tag, `<p>${esc(d.notes)}</p>` + pill('open', '查看版本', 'releases'));
   else if (manual) toast('已是最新版本');
 }

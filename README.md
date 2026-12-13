@@ -1,6 +1,6 @@
 # Kotobuki · MeloX for Windows
 
-**[下载 Windows x64 预览版 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/v0.1.0/Kotobuki-Windows-x64.exe)**　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
+**[下载 Windows x64 预览版 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.1.0/Kotobuki-Windows-x64.exe)**　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
 
 Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windows 移植版。基于北京时间 2026 年 12 月 12 日的 [`0b5ee73`](https://github.com/youshen2/MeloX/commit/0b5ee73a9d0adfc4e35620059c90db033efa0460)，保留原始提交历史和 Apple 平台工程。[GitHub fork](https://github.com/Pedrol1908/MeloX) 单独保留上游基线。
 
