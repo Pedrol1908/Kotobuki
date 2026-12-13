@@ -862,6 +862,59 @@ function toggleSetting(k, title) {
 function slider(k, title, min, max, step = 1) {
   return `<label class="setting"><span>${esc(title)}</span><input type="range" min="${min}" max="${max}" step="${step}" data-pref="${k}" value="${prefs[k]}"><output>${prefs[k]}</output></label>`;
 }
+function pvSettings() {
+  const library = textPV.library;
+  const selected = textPV.enabled() ? library[prefs.pv] : null;
+  return (
+    (library.length
+      ? selectSetting('pvEngine', '文字 PV 渲染方式', { auto: '原版模板 · 仅限非商业用途', css: '基础动效' })
+      : pill('installPV', '从 GitHub 下载原版模板组件')) +
+    selectSetting('pv', '文字 PV 动效', selected ? library.map((t) => t.title) : pvStyles) +
+    (selected ? '<small>' + esc(selected.detail) + '</small>' : '') +
+    slider('pvSpeed', '动画速度', 0, 4, 0.1) +
+    slider('pvPower', '动效强度', 0, 2, 0.1) +
+    '<small>PV Tool © 2026 DanteAlighieri13210914。原版模板组件仅限非商业用途。部分模板含闪烁画面，可将速度设为 0 或开启系统减少动态效果。进入沉浸播放后单击隐藏控制，双击回到当前句。</small>'
+  );
+}
+function refreshPVSettings() {
+  for (const el of $$('.pvSettings')) el.innerHTML = pvSettings();
+}
+actions.installPV = async (_, button) => {
+  button.disabled = true;
+  button.textContent = '正在下载并校验…';
+  try {
+    await rpc('installPV');
+    prefs.pvEngine = 'auto';
+    if (await textPV.load(true)) {
+      persist();
+      toast('原版模板组件已就绪');
+    }
+  } finally {
+    refreshPVSettings();
+  }
+};
+function skySettings() {
+  return (
+    '<details class="skyOptions" ' +
+    (prefs.style === 'skyline' ? 'open' : '') +
+    '><summary>天际歌词</summary>' +
+    toggleSetting('skyAwake', '显示天际歌词时屏幕常亮') +
+    slider('skySize', '当前句字号', 36, 84) +
+    slider('skyScale', '播放时最大缩放', 1, 1.2, 0.01) +
+    slider('skyWidth', '当前句宽度', 0.4, 0.82, 0.02) +
+    slider('skyNext', '下一句字号', 14, 44) +
+    slider('skyPreview', '下一句不透明度', 0.2, 0.8, 0.01) +
+    slider('skyGap', '预览间距', 4, 36) +
+    slider('skyAmbient', '背景字号', 24, 72) +
+    slider('skyChars', '每组字数上限', 1, 4) +
+    slider('skyLimit', '背景组数上限', 4, 24) +
+    slider('skyOpacity', '背景不透明度', 0.4, 1.8, 0.1) +
+    slider('skyBlur', '背景模糊', 0, 2, 0.1) +
+    slider('skyTilt', '背景最大倾角', 0, 20) +
+    slider('skyDrift', '背景漂移', 0, 2, 0.1) +
+    '</details>'
+  );
+}
 function lyricSettings() {
   return (
     selectSetting('style', '歌词样式', {
@@ -871,6 +924,7 @@ function lyricSettings() {
       skyline: '天际歌词',
     }) +
     selectSetting('lift', '逐字抬升', { word: '按词', char: '按字', off: '关闭' }) +
+    toggleSetting('tapSeek', '点击歌词定位（全屏动效双击）') +
     toggleSetting('word', '逐字高亮与长音膨胀') +
     toggleSetting('glow', '逐字辉光') +
     toggleSetting('translate', '译文') +
@@ -880,9 +934,10 @@ function lyricSettings() {
     slider('lyricSize', '字号', 18, 52) +
     slider('offset', '提前量（毫秒）', -4000, 4000, 50) +
     slider('opacity', '桌面歌词底色', 0.1, 1, 0.05) +
-    selectSetting('pv', '文字 PV 动效', pvStyles) +
-    slider('pvSpeed', '动画速度', 0.3, 2, 0.1) +
-    slider('pvPower', '动效强度', 0.1, 1.5, 0.1)
+    skySettings() +
+    '<div class="pvSettings">' +
+    pvSettings() +
+    '</div>'
   );
 }
 function equalizer() {
@@ -1105,6 +1160,18 @@ function settingsChange(e) {
     if (el.type === 'range') el.nextElementSibling.textContent = el.value;
     if (pref === 'mix' && prefs.mix !== 'off') prefs.mixLast = prefs.mix;
     if (pref.startsWith('mix') || ['beat', 'fade', 'quality'].includes(pref)) autoMix.change();
+    if (pref === 'style') {
+      const skyOptions = $('.skyOptions', el.closest('dialog') || document);
+      if (skyOptions) skyOptions.open = prefs.style === 'skyline';
+    }
+    if (pref === 'pvSpeed') prefs.pvCustomized = true;
+    if (pref === 'pv' || pref === 'pvEngine') {
+      prefs.pvCustomized = false;
+      prefs.pvSpeed = textPV.enabled() ? textPV.library[prefs.pv].speed : 1;
+      refreshPVSettings();
+      const setting = $('[data-pref="' + pref + '"]', preferences.open ? preferences : dialog);
+      setting?.focus({ preventScroll: true });
+    }
     if (pref === 'speed') audio.playbackRate = prefs.speed;
     if (pref === 'notifyLyrics' && el.checked) {
       const deny = () => {
@@ -1123,19 +1190,30 @@ function settingsChange(e) {
     }
     if (pref === 'sink' && ctx) ctx.setSinkId(el.value).catch(problem);
     applyTheme();
-    if (['word', 'lift', 'roma', 'translate', 'pv', 'style'].includes(pref)) redrawLines();
-    else if (pref === 'offset' || pref === 'lyricSize') syncLyrics(true);
+    if (['word', 'lift', 'roma', 'translate', 'pv', 'pvEngine', 'style'].includes(pref)) redrawLines();
+    else if (pref.startsWith('sky') || ['offset', 'lyricSize', 'pvSpeed', 'pvPower'].includes(pref))
+      syncLyrics(true);
     if (pref === 'backdrop' || pref === 'blur') backdrop.change(imgUrl(cover(nowTrack()), 800));
     barState();
   } else return;
   persist();
 }
 document.addEventListener('input', settingsChange);
+function newerWindowsVersion(tag, installed) {
+  const candidate = /^windows-v(\d+)\.(\d+)\.(\d+)$/.exec(tag);
+  if (!candidate) return false;
+  const local = installed.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const part = Number(candidate[i + 1]);
+    if (part !== local[i]) return part > local[i];
+  }
+  return false;
+}
 async function checkUpdate(manual) {
   const d = await rpc('updates');
-  if (d.tag && d.tag.replace(/^(?:windows-)?v/, '') !== version)
+  if (newerWindowsVersion(d.tag, version))
     modal('发现新版本 ' + d.tag, `<p>${esc(d.notes)}</p>` + pill('open', '查看版本', 'releases'));
-  else if (manual) toast('已是最新版本');
+  else if (manual) toast(d.tag ? '已是最新版本' : '暂时没有可用的 Windows 版本');
 }
 Object.assign(actions, {
   settingTab: openSettings,

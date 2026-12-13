@@ -3,6 +3,7 @@ mod beatnet;
 mod desktop;
 mod library;
 mod net;
+mod pv;
 mod server;
 mod sources;
 use anyhow::{Context, Result};

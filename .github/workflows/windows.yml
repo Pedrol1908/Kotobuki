@@ -30,12 +30,12 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           cargo clippy --locked --release --all-targets -- -D warnings
           if ($LASTEXITCODE) { exit 1 }
-          foreach ($file in Get-ChildItem ui,tests -Filter *.js) {
+          foreach ($file in Get-ChildItem ui,tests,TextPV -Filter *.js) {
             node --check $file.FullName
             if ($LASTEXITCODE) { exit 1 }
           }
       - name: Test and package
-        run: ./build.ps1
+        run: ./build.ps1 -TextPV
       - uses: actions/upload-artifact@v6
         with:
           name: Kotobuki-Windows-x64

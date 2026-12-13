@@ -1,6 +1,6 @@
 [package]
 name = "kotobuki"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "MeloX for Windows"
@@ -33,6 +33,7 @@ windows = { version = "0.61", features = [
 ] }
 rustfft = "6.4"
 half = "2.7"
+sha2 = "0.10"
 
 [profile.release]
 strip = true

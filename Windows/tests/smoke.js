@@ -80,6 +80,19 @@
       assert(current === 1, '下一首');
       await step(-1);
       assert(current === 0, '上一首');
+      const oldLoop = prefs.loop;
+      try {
+        prefs.loop = 2;
+        const initial = audio;
+        await step(1, true);
+        assert(current === 0 && audio !== initial && !audio.paused, '单曲循环重播本曲');
+        prefs.loop = 1;
+        await step(1, true);
+        await step(1, true);
+        assert(current === 0 && !audio.paused, '列表循环从末尾回到首曲');
+      } finally {
+        prefs.loop = oldLoop;
+      }
       await actions.shuffle();
       assert(queue.length === 2 && prefs.shuffle, '重复曲目随机保留');
       await toggle(false);
@@ -479,6 +492,289 @@
         clearQueue();
       }
     });
+    await group('文字 PV', async () => {
+      const original = structuredClone(prefs);
+      const results = (report.textPV = { component: !!textPV.expected, samples: [] });
+      try {
+        await playSet([tracks.find((t) => t.local && t.dt === 4000)]);
+        await until(() => audio.currentTime > 0.06 && lyrics.length);
+        await toggle(false);
+        prefs.style = 'pv';
+        prefs.offset = 0;
+        applyTheme();
+        lyrics = parseLyric('[00:00.00]风从海面吹来\n[00:01.00]星光落在你的眼里\n[00:03.90]把梦写进晚风');
+        seek(2.7);
+        full(true);
+        redrawLines();
+        await wait(600);
+        const viewer = $('#pvFrame'),
+          surface = $('#pvSurface');
+        assert(!(await fetch('pv-viewer')).ok, '组件禁止作为普通网页加载');
+        if (!textPV.expected) {
+          assert(
+            !textPV.active &&
+              viewer.hidden &&
+              $('#fullLines .active') &&
+              lyricSettings().includes('installPV'),
+            '无组件时基础动效与下载入口可用',
+          );
+          return;
+        }
+        const templates = textPV.library;
+        assert(
+          templates.length === 18 && templates[0].style === 'blueBold' && templates.at(-1).speed === 0.8,
+          '读取 18 套原版模板、顺序和参考速度',
+        );
+        assert(
+          textPV.active &&
+            !viewer.hidden &&
+            viewer.contentDocument === null &&
+            viewer.sandbox.value === 'allow-scripts',
+          '文字 PV 在隔离画布中绘制',
+        );
+        assert(
+          near(rect('#pvFrame').width, innerWidth) &&
+            near(rect('#pvFrame').height, innerHeight) &&
+            hit('#pvSurface') &&
+            hit('#prominent .mainPlay') &&
+            hit('#switcher .sideQueue'),
+          '文字 PV 铺满窗口，播放及队列可点',
+        );
+        const state = textPV.snapshot(2700, 1);
+        assert(
+          state.previous === lyrics[0].text &&
+            state.text === lyrics[1].text &&
+            state.start === 1 &&
+            near(state.time, motion.reduce.matches ? 2.4 : 2.7, 0.001),
+          '当前行、上一行与静态取样时钟',
+        );
+        assert(textPV.snapshot(0, -1).text === lyrics[0].text, '歌词首句前置显示');
+        const paused = textPV.serial;
+        await wait(165);
+        assert(paused === textPV.serial, '暂停后画布停止取帧');
+        await shot('pv-blue');
+        for (const [style, t] of templates.entries()) {
+          const at = (time) => textPV.probe({ ...state, style, time, speed: t.speed });
+          const first = await at(1.065),
+            last = await at(3.22);
+          results.samples.push({ style: t.style, frames: [first.hash, last.hash], colors: last.colors });
+        }
+        for (const s of results.samples)
+          assert(s.colors > 1 && s.frames[0] !== s.frames[1], s.style + ' 像素随时钟变化');
+        actions.style();
+        const change = (key, v) => {
+          let el = $('[data-pref="' + key + '"]', dialog);
+          el.value = v;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        change('pv', 15);
+        assert(prefs.pvSpeed === 1 && +$('[data-pref=pvSpeed]', dialog).value === 1, '模板切换带入参考速度');
+        change('pvSpeed', 0);
+        assert(
+          textPV.snapshot(1200, 1).time === textPV.snapshot(2600, 1).time,
+          '速度为零时歌词仍然可见且停帧',
+        );
+        change('pvPower', 0);
+        assert(textPV.snapshot(1200, 1).power === 0, '强度支持调至零');
+        change('pvPower', 1);
+        change('pvSpeed', 1);
+        dialog.close();
+        await shot('pv-pixel');
+        surface.dispatchEvent(new MouseEvent('click', { detail: 1 }));
+        await wait(570);
+        assert(
+          document.body.classList.contains('pvClean') && hit('#pvSurface') && !hit('#prominent .mainPlay'),
+          '单击只显示画面',
+        );
+        surface.dispatchEvent(new MouseEvent('click', { detail: 2 }));
+        assert(
+          near(audio.currentTime, 1, 0.04) && document.body.classList.contains('pvClean'),
+          '双击跳回本行并保留控制栏状态',
+        );
+        prefs.pv = 17;
+        prefs.pvSpeed = 0.8;
+        seek(2.8);
+        await shot('pv-crayon');
+        side('queue');
+        assert(
+          !textPV.active && viewer.hidden && !document.body.classList.contains('pvClean'),
+          '打开队列时退出文字 PV',
+        );
+        side('lyrics');
+        await wait(120);
+        assert(
+          textPV.active && surface.getAttribute('aria-label').includes(lyrics[1].text),
+          '返回画布恢复当前歌词与辅助功能文本',
+        );
+        seek(0.12);
+        const count = textPV.serial;
+        await toggle(true);
+        await wait(430);
+        await toggle(false);
+        results.playingRequests = textPV.serial - count;
+        assert(
+          motion.reduce.matches ? results.playingRequests <= 3 : results.playingRequests >= 4,
+          '真实播放跟随音频时钟及减少动态效果',
+        );
+        seek(1.7);
+        assert(surface.getAttribute('aria-label').includes(lyrics[1].text), '手动跳转同步换行');
+        prefs.pvEngine = 'css';
+        redrawLines();
+        assert(!textPV.active && viewer.hidden && $('#fullLines .active'), '切回基础动效');
+        prefs.pvEngine = 'auto';
+        redrawLines();
+        lyrics = [];
+        redrawLines();
+        assert(viewer.hidden && $('#fullLines').textContent.includes('暂无同步歌词'), '没有歌词时退出画布');
+      } finally {
+        if (dialog.open) dialog.close();
+        full(false);
+        prefs = original;
+        applyTheme();
+        clearQueue();
+        await wait(425);
+      }
+    });
+    await group('EVA 和天际歌词', async () => {
+      const old = structuredClone(prefs);
+      try {
+        const families = [
+          ['solo', '星', 3],
+          ['short', '星光落在你的眼里', 5],
+          ['long', '今夜星光落在你的眼里风从远方的海面吹来', 3],
+          ['latin', 'A light in the night sky', 3],
+        ];
+        for (const [family, s, count] of families) {
+          const ids = Array.from({ length: count }, (_, i) => eva.variant(42n, family, i));
+          assert(
+            eva.familyOf(s) === family &&
+              new Set(ids).size === count &&
+              ids.every((i) => eva.compose(s, family, i).every((b) => b.value && b.w > 0 && b.h > 0)),
+            family + ' 排版循环无重复',
+          );
+        }
+        const t = tracks.find((t) => t.local && t.dt === 4000);
+        await playSet([t, t]);
+        await until(() => audio.currentTime > 0 && lyrics.length);
+        await toggle(false);
+        prefs.style = 'eva';
+        prefs.translate = true;
+        prefs.roma = true;
+        prefs.offset = 0;
+        applyTheme();
+        lyrics = decodeLyrics({
+          lrc: {
+            lyric:
+              '[00:00.00]星光，落在你的眼里\n[00:01.00]A light in the night sky\n[00:02.00]今夜星光落在你的眼里 风从远方的海面吹来\n[00:03.00]远方',
+          },
+          tlyric: { lyric: '[00:00.00]Starlight in your eyes' },
+          romalrc: { lyric: '[00:00.00]xing guang' },
+        });
+        seek(0.4);
+        full(true);
+        redrawLines();
+        await document.fonts.load('900 48px KotobukiSerif');
+        await wait(400);
+        assert(
+          document.fonts.check('900 48px KotobukiSerif') &&
+            $('.evaSheet').dataset.family === 'short' &&
+            $('.evaFooter').textContent === 'Starlight in your eyes',
+          '思源宋体、字幕版面和译文',
+        );
+        assert(hit('.evaFooter') && hit('#prominent .mainPlay'), 'EVA 页脚和播放控件可点');
+        const card = rect('.evaCard');
+        assert(
+          $$('.evaCard span').every((el) => {
+            const r = el.getBoundingClientRect();
+            return (
+              r.top >= card.top - 1 &&
+              r.bottom <= card.bottom + 1 &&
+              r.left >= card.left - 1 &&
+              r.right <= card.right + 1
+            );
+          }),
+          'EVA 横竖文字不超出画布',
+        );
+        await shot('eva');
+        prefs.translate = false;
+        redrawLines();
+        assert($('.evaFooter').textContent === lyrics[1].text, '关闭译文后页脚预告下一句');
+        prefs.tapSeek = false;
+        $('.evaFooter').dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true }));
+        assert(near(audio.currentTime, 0.4, 0.01), '关闭歌词定位后双击不跳转');
+        prefs.tapSeek = true;
+        $('.evaFooter').dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true }));
+        await wait(200);
+        assert(
+          near(audio.currentTime, 1, 0.01) &&
+            $('.evaSheet').dataset.family === 'latin' &&
+            +$('#largePosition').value === 2500 &&
+            +$('#position').value === 2500,
+          '双击页脚定位下一句并同步两个暂停进度条',
+        );
+        await shot('eva-latin');
+        prefs.style = 'skyline';
+        applyTheme();
+        redrawLines();
+        seek(0.2);
+        seek(1.4);
+        seek(2.45);
+        await wait(850);
+        const focus = rect('.skyCurrent');
+        assert(
+          near(focus.x + focus.width / 2, innerWidth / 2) &&
+            near(focus.y + focus.height / 2, innerHeight / 2) &&
+            $('.skyCurrent').textContent === lyrics[2].text,
+          '天际歌词在窗口居中',
+        );
+        assert(
+          $('.skyPreview').textContent === lyrics[3].text && rect('.skyPreview').top > focus.bottom,
+          '天际预览位于当前句下方',
+        );
+        assert(
+          !$('.skyOld') && $$('.skyField span').length <= 16 && $$('.skyField span').length >= 4,
+          '环境文字增长、淘汰与预览退场',
+        );
+        assert(
+          lyricStage.fragments('一二三四五六七八九十，星光落下，晚风轻拂，远方').length === 4 &&
+            lyricStage.readableAccent([0, 0, 0])[0] === 0.86,
+          '天际分组与深色封面回退',
+        );
+        assert(
+          motion.reduce.matches
+            ? !$('.skyField span').getAnimations().length
+            : $('.skyField span')
+                .getAnimations()
+                .some((a) => a.animationName === 'skyDrift'),
+          '背景文字随系统动画设置漂移',
+        );
+        await shot('skyline');
+        prefs.skyLimit = 4;
+        syncLyrics(true);
+        assert($$('.skyField span:not(.departing)').length <= 4, '可调整背景文字上限');
+        seek(3.2);
+        assert(
+          !$('.skyPreview') && $('.skyCurrent').textContent === lyrics[3].text,
+          '天际最后一行保持居中，无残留预览',
+        );
+        prefs.style = 'apple';
+        applyTheme();
+        redrawLines();
+        seek(0.2);
+        assert(
+          $('#lyricStage').hidden &&
+            $('#pvSurface').hidden &&
+            $('#fullLines .active small').textContent === 'xing guang',
+          '切回流动歌词，罗马音正常显示',
+        );
+      } finally {
+        full(false);
+        prefs = old;
+        applyTheme();
+        clearQueue();
+        await wait(425);
+      }
+    });
     await group('迷你窗口', async () => {
       const original = [innerWidth, innerHeight];
       const track = tracks.find((t) => t.local && t.dt === 4000);
@@ -703,6 +999,19 @@
     await save();
     await Promise.all(
       [
+        [
+          'similar',
+          async () =>
+            (await api('v1/discovery/simiSong', { songid: 347230, limit: 24, offset: 0 }, 'w+')).songs,
+        ],
+        ['personal', async () => personalizedSongs(0, 12)],
+        [
+          'windowsReleases',
+          async () => {
+            const info = await rpc('updates');
+            return info.tag?.startsWith('windows-v') ? info.notes : '';
+          },
+        ],
         ['charts', charts],
         ['artists', topArtists],
         ['albums', newAlbums],
@@ -763,6 +1072,16 @@
       await go('discover');
       await shot('discovery');
       assert($$('.song', page).length === 12 && $$('.block', page).length >= 3, '新发现显示 12 首新歌和榜单');
+      await go('discover', { cat: '华语' });
+      const first = $('.card', page)?.title;
+      assert(first && $$('.card', page).length === 50, '华语分类歌单');
+      await go('discover', { cat: '华语', offset: 50 });
+      assert(
+        $$('.card', page).length > 0 &&
+          $('.card', page).title !== first &&
+          $('[data-a=offset][data-v="0"]', page),
+        '分类歌单第二页和返回入口',
+      );
       await go('discover', { cat: '精品歌单' });
       assert($$('.card', page).length > 0, '精品歌单列表');
       await go('podcasts');
@@ -889,6 +1208,13 @@
       );
       await go('settings', { tab: 'providers' });
       assert($('[data-a=removeSource]'), '音乐源管理');
+      assert(
+        newerWindowsVersion('windows-v0.10.0', '0.9.9') &&
+          !newerWindowsVersion('windows-v0.4.0', '0.5.0') &&
+          !newerWindowsVersion('windows-v0.5.0', '0.5.0') &&
+          !newerWindowsVersion('v1.2.3', '0.5.0'),
+        '更新提示只接受更高的 Windows 版本',
+      );
       await actions.notices();
       assert($('#modal pre').textContent.includes('Microsoft WebView2'), '离线开源许可');
       dialog.close();

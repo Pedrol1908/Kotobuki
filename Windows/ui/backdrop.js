@@ -239,6 +239,7 @@ const backdrop = (() => {
     playing(!audio.paused);
     if (source !== src) {
       source = src;
+      lyricStage.sampleAccent(null);
       channels = lightChannels(nowTrack()?.id);
       ambient.style.backgroundImage = 'url(' + JSON.stringify(src) + ')';
     }
@@ -270,6 +271,7 @@ const backdrop = (() => {
         }),
       ]);
       if (id !== generation || !immersiveOpen) return;
+      lyricStage.sampleAccent(img);
       renderer ??= createRenderer(meshes);
       renderer.texture(img);
       loaded = src;
@@ -287,7 +289,7 @@ const backdrop = (() => {
     playing(false);
   }
   function frame(now) {
-    if (!active || !immersiveOpen || document.hidden || isMini()) return;
+    if (!active || !immersiveOpen || document.hidden || isMini() || lyricStage.opaque) return;
     if (previousTime != null) {
       const delta = now - previousTime;
       if (delta < 850 / 60) return;

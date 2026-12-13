@@ -150,7 +150,24 @@ const defaults = {
   miniLarge: false,
   recognitionSeconds: 6,
   recognitionSource: 'mic',
+  skyAwake: true,
+  skySize: 54,
+  skyScale: 1.1,
+  skyNext: 24,
+  skyGap: 14,
+  skyWidth: 0.64,
+  skyPreview: 0.48,
+  skyAmbient: 44,
+  skyChars: 4,
+  skyLimit: 16,
+  skyOpacity: 1,
+  skyBlur: 1,
+  skyTilt: 8,
+  skyDrift: 1,
+  tapSeek: true,
   pv: 0,
+  pvEngine: 'auto',
+  pvCustomized: false,
   pvSpeed: 1,
   pvPower: 1,
   opacity: 0.86,
@@ -549,7 +566,7 @@ function applyTheme() {
   document.body.dataset.style = prefs.style;
   document.body.dataset.shrink = prefs.shrink ? 'on' : 'off';
   document.documentElement.style.setProperty('--power', prefs.pvPower);
-  document.documentElement.style.setProperty('--pvSpeed', 1 / prefs.pvSpeed + 's');
+  document.documentElement.style.setProperty('--pvSpeed', (prefs.pvSpeed ? 1 / prefs.pvSpeed : 0) + 's');
 }
 async function boot() {
   $$('[data-icon]').forEach((b) => (b.innerHTML = icon(b.dataset.icon)));
@@ -573,6 +590,8 @@ async function boot() {
     startOverlay();
     return;
   }
+  const viewerLoaded = textPV.load(data.textPV);
+  if (isTest) await viewerLoaded;
   $('#edges').innerHTML = ['n', 's', 'e', 'w', 'nw', 'ne', 'se', 'sw']
     .map((edge) => `<i data-edge="${edge}"></i>`)
     .join('');

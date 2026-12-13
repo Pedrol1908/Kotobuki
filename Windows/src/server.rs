@@ -63,7 +63,7 @@ impl App {
         match arg(&p, "op") {
             "init" => Ok(
                 json!({"state":fs::read(state).ok().and_then(|b|serde_json::from_slice::<V>(&b).ok()),
-                "tracks":self.library.list(),"sources":sources::list(&self.dir),"logged":net.logged_in(),"version":env!("CARGO_PKG_VERSION")}),
+                "tracks":self.library.list(),"sources":sources::list(&self.dir),"logged":net.logged_in(),"version":env!("CARGO_PKG_VERSION"),"textPV":crate::pv::load(&self.dir).is_some()}),
             ),
             "save" => {
                 net::save(&state, &serde_json::to_vec(&p["state"])?)?;
@@ -123,6 +123,10 @@ impl App {
                 desktop::open(&dest)?;
                 Ok(json!(true))
             }
+            "installPV" if !self.test => {
+                crate::pv::install(&self.dir)?;
+                Ok(json!(true))
+            }
             "updates" => {
                 let list = net::json_body(
                     net.http
@@ -133,9 +137,13 @@ impl App {
                 )?;
                 let d = list.as_array().and_then(|rows| {
                     rows.iter().find(|d| {
-                        d["assets"].as_array().is_some_and(|a| {
-                            a.iter().any(|v| v["name"] == "Kotobuki-Windows-x64.exe")
-                        })
+                        d["tag_name"]
+                            .as_str()
+                            .is_some_and(|tag| tag.starts_with("windows-v"))
+                            && d["draft"] != true
+                            && d["assets"].as_array().is_some_and(|a| {
+                                a.iter().any(|v| v["name"] == "Kotobuki-Windows-x64.exe")
+                            })
                     })
                 });
                 let Some(d) = d else { return Ok(json!({})) };
@@ -264,6 +272,14 @@ impl App {
                 "text/plain; charset=utf-8",
             ),
             "recognition-worklet.js" => bytes(include_bytes!("../ui/recognition-worklet.js"), js),
+            "eva.js" => bytes(include_bytes!("../ui/eva.js"), js),
+            "lyric-stage.js" => bytes(include_bytes!("../ui/lyric-stage.js"), js),
+            "source-han-serif.otf" => bytes(&include_bytes!("../../MeloX/Resources/Fonts/SourceHanSerifCN-Heavy.otf")[..],"font/otf"),
+            "pv-host.js" => bytes(include_bytes!("../ui/pv-host.js"), js),
+            "pv-viewer" => {
+                ensure!(req.headers().iter().any(|h|h.field.equiv("Sec-Fetch-Dest") && h.value.as_str()=="iframe"),"frame only");
+                bytes(crate::pv::load(&self.dir).context("missing viewer")?, "text/html; charset=utf-8")
+            }
             "motion.js" => bytes(include_bytes!("../ui/motion.js"), js),
             "backdrop.js" => bytes(include_bytes!("../ui/backdrop.js"), js),
             "meshes.bin" => bytes(
@@ -374,7 +390,13 @@ pub fn start(app: Arc<App>) -> Result<String> {
                     .url()
                     .strip_prefix(&prefix)
                     .is_some_and(|s| s.starts_with("custom/"));
-                let policy = if worker {
+                let policy = if req
+                    .url()
+                    .strip_prefix(&prefix)
+                    .is_some_and(|s| s.split('?').next() == Some("pv-viewer"))
+                {
+                    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'"
+                } else if worker {
                     "default-src 'none'; connect-src 'none'; worker-src 'none'; script-src 'none'"
                 } else {
                     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'"

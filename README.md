@@ -1,6 +1,6 @@
 # Kotobuki · MeloX for Windows
 
-**[下载 Windows x64 预览版 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.4.0/Kotobuki-Windows-x64.exe)**　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
+**[下载 Windows 0.5.0，含非商用文字 PV 组件](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.5.0/Kotobuki-Windows-x64-with-TextPV.zip)**　[单独下载 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.5.0/Kotobuki-Windows-x64.exe)　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
 
 Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windows 移植版。基于北京时间 2026 年 12 月 12 日的 [`0b5ee73`](https://github.com/youshen2/MeloX/commit/0b5ee73a9d0adfc4e35620059c90db033efa0460)，保留原始提交历史和 Apple 平台工程。[GitHub fork](https://github.com/Pedrol1908/MeloX) 单独保留上游基线。
 
@@ -8,7 +8,7 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 
 ## 开始使用
 
-1. 在 Windows 10/11 x64 上下载并打开 `Kotobuki-Windows-x64.exe`。无需安装 Rust、Node.js 或额外后端。程序未做 Authenticode 签名，请核对下载来源和 SHA-256。缺少运行时的系统可安装 [Microsoft Edge WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/)。
+1. 在 Windows 10/11 x64 上完整解压 ZIP 后打开 `Kotobuki-Windows-x64.exe`。无需安装 Rust、Node.js 或额外后端。程序未做 Authenticode 签名，请核对下载来源和 SHA-256。缺少运行时的系统可安装 [Microsoft Edge WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/)。
 2. 首次启动按引导设置偏好，可选择「稍后登录」。点击左侧「搜索」试听，或在「本地音乐」导入文件与文件夹。支持标签、封面、内嵌歌词及同名 LRC。移除本地库条目会保留原文件。删除应用下载的曲目会移除对应下载文件。
 3. 开始播放后，点击悬浮播放条的封面进入沉浸播放器。右键歌词可以复制该句。左下账户旁的「…」可打开设置、一起听、听歌识曲和桌面歌词。播放、歌词与均衡器都在「设置 → 播放」。
 4. 账号功能可通过二维码或网易云官方网页登录。同步播放记录和听歌时长需在设置中开启。录音识曲仅在主动选择后采集音频，默认 6 秒，可选 3、6、9 秒或持续识别。每 3 秒在本机生成指纹后请求匹配，持续模式只保留最近 9 秒录音。
@@ -21,6 +21,16 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 | 音量 | ↑ 或 ↓ |
 | 歌词、队列、迷你窗口、沉浸窗口 | L、Q、M、F |
 | 搜索、设置、关闭面板 | Ctrl + F、Ctrl + 逗号、Esc |
+
+## 0.5.0 全屏歌词
+
+在「设置 → 播放 → 歌词」选择样式。播放带时间轴的歌曲，点击底部封面或按 F。单击画面可收起或显示控件，双击可定位当前句。可在设置中关闭歌词定位。流动歌词沿用 Mac 桌面布局。其余三种的全屏效果参照上游 MeloX 移动端绘制代码，保留桌面窗口控件。侧栏和迷你窗口仍显示滚动歌词。
+
+- **文字 PV** 可使用 18 套上游模板。按模板设置速度，也可手动调节速度和强度。速度为零时显示静态画面。部分模板含高对比度闪烁，光敏用户请避免使用。
+- 原版模板组件 `Kotobuki-TextPV.html` **仅限非商业用途**，由 DanteAlighieri13210914 的 PV Tool 移植。整包解压后和 EXE 放在一起即可。单独运行 EXE 时可在歌词设置中点击下载本版本的组件，或保留基础动效。可用浏览器独立打开组件离线预览。详见[使用与许可](Windows/TextPV/README.md)。
+- **EVA** 按句长和语言轮换 14 种版面，使用思源宋体 Heavy 和 Times New Roman。页脚优先显示译文，也可预告下一句并双击跳转。
+- **天际歌词** 从封面取色，随播放放大当前句，下一句在下方预览。可单独设置字号、间距、歌词宽度、背景文字分组与漂移。进入此模式默认保持屏幕常亮。
+- 修复暂停定位后进度条滞后、较旧版本误报更新及相似曲目重复入队的问题。
 
 ## 0.4.0 智能过渡与识曲
 
@@ -49,7 +59,7 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 
 ## 版本范围
 
-0.4.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、播客列表、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。BeatNet 已用合成音频验证，尚未与同一曲库在 Mac 上逐曲比较。原始文字 PV 模板、Apple Watch、实时活动和灵动岛等仍有差距。详见 [166 项上游功能对照](Windows/PORTING.md)。
+0.5.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、播客列表、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。BeatNet 已用合成音频验证，尚未与同一曲库在 Mac 上逐曲比较。文字 PV 在 Windows 上的字体、合成和部分效果尚有差异。Apple Watch、实时活动和灵动岛等没有 Windows 原生等价物。详见 [166 项上游功能对照](Windows/PORTING.md)。
 
 - 设置、播放快照、音乐索引和 WebView2 用户数据位于 `%LOCALAPPDATA%\Kotobuki`。网易云会话使用 Windows DPAPI 按当前用户加密。播放器历史、音乐路径和偏好是本地明文数据。
 - 下载目录为 `%USERPROFILE%\Music\Kotobuki`。只导入信任的音乐源包。外部音源收到使用该音源时的搜索词和相应请求。
@@ -67,10 +77,12 @@ $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
 .\build.ps1 -SelfTest
 ```
 
+需要额外生成文字 PV 组件和 ZIP 时，安装 Python 3 并执行 `.\build.ps1 -SelfTest -TextPV`。脚本会校验模板目录、绘制分支和组件摘要。
+
 产物位于 `Windows\target\dist`。省略 `-SelfTest` 可以在依赖准备好后只跑 Rust 测试和构建。自检会向公开音乐接口请求测试数据和试听流，结果可能随网络和授权变化。测试以静音方式在 `%TEMP%\Kotobuki-Smoke` 中运行。可直接向 EXE 传入 `--self-test`，完成后查看该目录下的 `results.json`。不会使用日常登录会话。自检中的模拟写入只检查本地请求及状态。不同屏幕和网络条件可能影响结果。
 
 构建脚本从锁定版本的 `webview2-com-sys` 包读取微软 x64 加载器，使用离线供应目录时可设置 `WEBVIEW2_LOADER` 指向同版本 DLL。开源许可可在「设置 → 高级 → 关于」中查看。更新依赖后可在 Windows 目录运行 `python licenses/generate.py` 刷新汇总。
 
 ## 来源与许可
 
-本仓库沿用上游 [GPLv3](LICENSE)。Windows 改动于 2026 年 12 月 13 日加入。原项目的图标、音频指纹、音乐源包和依赖保留各自许可。详见 [Windows 第三方声明](Windows/licenses/NOTICES.txt)、[原版许可说明](README.upstream.md) 与上游资源目录。Windows 文字动效为独立 CSS 实现，未打包原版 PV 模板。BeatNet 权重由 Mojtaba Heydari 按 CC BY 4.0 授权，采用 MeloX 转换的原始 FP16 参数和 Windows 端的 Rust CPU 推理实现。
+本仓库沿用上游 [GPLv3](LICENSE)。Windows 改动于 2026 年 12 月 13 日加入。原项目的图标、音频指纹、音乐源包和依赖保留各自许可。详见 [Windows 第三方声明](Windows/licenses/NOTICES.txt)、[原版许可说明](README.upstream.md) 与上游资源目录。思源宋体随 EXE 按 [SIL OFL 1.1](MeloX/Resources/Fonts/SourceHanSerif-LICENSE.txt) 分发。可选 [TextPV 组件](Windows/TextPV/) 适用单独的 [PV Tool 非商业许可](MeloX/Resources/PVTool-LICENSE.txt)，EXE 内置基础 CSS 动效。BeatNet 权重由 Mojtaba Heydari 按 CC BY 4.0 授权，采用 MeloX 转换的原始 FP16 参数和 Windows 端的 Rust CPU 推理实现。

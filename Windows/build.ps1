@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$SelfTest)
+param([switch]$SelfTest, [switch]$TextPV)
 
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
@@ -11,6 +11,10 @@ try {
     }
     if (-not ((rustc -vV) -match 'host: x86_64-pc-windows-gnu')) {
         throw 'Select the stable-x86_64-pc-windows-gnu toolchain for this directory.'
+    }
+    if ($TextPV) {
+        python TextPV/build.py
+        if ($LASTEXITCODE) { throw 'The optional Text PV viewer failed verification.' }
     }
     cargo test --release --locked
     if ($LASTEXITCODE) { throw 'Rust tests failed' }
@@ -30,13 +34,27 @@ try {
         if ($process.ExitCode -ne 0) { throw "Playback tests failed, see $report" }
         $summary = Get-Content -LiteralPath $report -Encoding UTF8 -Raw | ConvertFrom-Json
         if (-not $summary.passed) { throw "See $report" }
+        if ($TextPV -and $summary.textPV.samples.Count -ne 18) { throw 'Missing Text PV integration checks' }
         Write-Output "$($summary.checks.Count) integration checks passed"
         Copy-Item -LiteralPath $report -Destination (Join-Path $output 'checks.json') -Force
     }
-    $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  Kotobuki-Windows-x64.exe" | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
+    $assets = @($exe)
+    if ($TextPV) {
+        $viewer = Join-Path $output 'Kotobuki-TextPV.html'
+        $zip = Join-Path $output 'Kotobuki-Windows-x64-with-TextPV.zip'
+        $docs = @('..\LICENSE','licenses\NOTICES.txt','TextPV\README.md',
+                  '..\MeloX\Resources\PVTool-NOTICE.txt','..\MeloX\Resources\PVTool-LICENSE.txt',
+                  '..\MeloX\Resources\PVTool-COMMERCIAL.md')
+        Compress-Archive -LiteralPath (@($exe,$viewer) + $docs) -DestinationPath $zip -Force
+        $assets += $viewer, $zip
+    }
+    $sums = foreach ($asset in $assets) {
+        $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $(Split-Path $asset -Leaf)"
+    }
+    $sums | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
     Write-Output $exe
-    Write-Output $hash
+    Write-Output $sums
 }
 finally {
     Pop-Location

@@ -616,7 +616,8 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                         | "inspector" | "account" | "narrow" | "wide" | "miniature"
                         | "playing-home" | "onboarding" | "settings" | "light" | "large-player"
                         | "beatnet" | "podcasts" | "episode" | "discovery" | "mini-art"
-                        | "mini-queue" | "mini-lyrics"
+                        | "mini-queue" | "mini-lyrics" | "pv-blue" | "pv-pixel" | "pv-crayon"
+                        | "eva" | "eva-latin" | "skyline"
                             if kind == Kind::Test =>
                         {
                             if let Some(sender) = sender {

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Kotobuki · 文字 PV</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101012;color:#fafafa;font:14px system-ui,sans-serif}
+canvas{display:block;width:100vw;height:100vh}body.preview canvas{height:calc(100vh - 72px)}
+header{display:flex;gap:12px;align-items:center;padding:12px;min-height:72px;flex-wrap:wrap}
+select,input,button{border:1px solid #45454a;border-radius:7px;color:inherit;background:#29292d;font:inherit;padding:7px}
+input{flex:1}button{cursor:pointer}label{display:flex;align-items:center;gap:4px}label input{width:78px}
+dialog{background:#252527;color:#eee;max-width:min(92vw,800px);border:1px solid #555;border-radius:14px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}dialog::backdrop{background:#0008}
+</style></head>
+<body>
+<canvas aria-label="文字 PV"></canvas>
+<header hidden style="display:none">
+<strong>文字 PV</strong><select id="style" aria-label="模板"></select>
+<input id="sample" aria-label="当前歌词" value="星光落在你的眼里" maxlength="120">
+<label>速度<input type="range" id="speed" min="0" max="4" step=".1" value="2"></label>
+<label>强度<input type="range" id="power" min="0" max="2" step=".1" value="1"></label>
+<button id="play">暂停</button><button id="license">仅限非商业用途 · 许可</button>
+</header>
+<dialog><form method="dialog"><button>关闭</button></form><pre><!--LICENSE--></pre></dialog>
+<script>
+'use strict';
+const templates=/*CATALOG*/;
+/*PAINTER*/
+</script>
+<script>
+'use strict';
+const canvas=document.querySelector('canvas'),$=id=>document.getElementById(id);
+const library=templates.map(({title,detail,speed,fps,style})=>({title,detail,speed,fps,style}));
+const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+let frame;
+function render(state){
+  if(!templates[state?.style]||typeof state.text!=='string')return;
+  frame=state;
+  paint(canvas,state);
+  canvas.setAttribute('aria-label',state.text);
+}
+addEventListener('resize',()=>{if(frame)render(frame)});
+if(parent!==window){
+  addEventListener('message',e=>{
+    if(e.source!==parent||e.data?.type!=='render')return;
+    const {state,probe}=e.data;
+    try{
+      render(state);
+      if(e.data.serial)parent.postMessage({type:'painted',serial:e.data.serial},'*');
+      if(probe){
+        const {width:w,height:h}=canvas;
+        const c=canvas.getContext('2d');
+        const pixels=c.getImageData(0,0,w,h).data;
+        const colors=new Set();
+        let hash=2166136261;
+        for(let i=0;i<pixels.length;i+=244){
+          const value=(pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2];
+          colors.add(value);hash=Math.imul(hash^value,16777619);
+        }
+        parent.postMessage({type:'sample',probe,hash,colors:colors.size,style:state.style},'*');
+      }
+    }catch(e){parent.postMessage({type:'viewerError',reason:String(e.message)},'*');}
+  });
+  parent.postMessage({type:'templates',library},'*');
+}else{
+  document.body.className='preview';
+  const header=document.querySelector('header');header.hidden=false;header.style.display='flex';
+  for(const [i,t] of templates.entries())$('style').add(new Option(t.title,i));
+  let running=!reduce.matches,seconds=0,last=performance.now(),prev=-Infinity;
+  function draw(){
+    const style=+$('style').value;
+    render({style,text:$('sample').value||'文字 PV',previous:'风从海面吹来',time:+$('speed').value?seconds:1.4,start:0,
+      speed:+$('speed').value||templates[style].speed,power:+$('power').value});
+  }
+  function resize(){canvas.style.height=Math.max(120,innerHeight-header.offsetHeight)+'px';draw();}
+  function pause(value){
+    running=!value;
+    $('play').textContent=running?'暂停':'播放';
+    last=performance.now();draw();
+  }
+  function reset(){
+    const t=templates[+$('style').value];
+    $('speed').value=t.speed;
+    $('style').title=t.detail;
+    seconds=running?0:1.4;
+    resize();
+  }
+  function animate(now){
+    if(running && +$('speed').value){
+      seconds+=(now-last)/1000;
+      if(now-prev>1000/templates[+$('style').value].fps-1){draw();prev=now;}
+    }
+    last=now;requestAnimationFrame(animate);
+  }
+  $('style').onchange=reset;
+  $('sample').oninput=()=>{seconds=running?0:1.4;draw()};
+  $('power').oninput=$('speed').oninput=draw;
+  $('play').onclick=()=>pause(running);
+  $('license').onclick=()=>document.querySelector('dialog').showModal();
+  reduce.onchange=()=>pause(reduce.matches);
+  addEventListener('resize',resize);
+  reset();pause(!running);requestAnimationFrame(animate);
+}
+</script>
+</body></html>

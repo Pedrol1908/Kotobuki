@@ -1,4 +1,4 @@
-# Kotobuki 0.4.0 动画核对
+# Kotobuki 0.5.0 动画核对
 
 对照 [MeloX 桌面端 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460/MeloXDesktop)。Windows 用 Web Animations、CSS、WebGL 和 Win32 实现。两端渲染器不同，以下参数和测试无法证明逐帧一致。
 
@@ -15,9 +15,18 @@
 
 相关代码在 [motion.js](ui/motion.js)、[backdrop.js](ui/backdrop.js)、[player.js](ui/player.js)、[style.css](ui/style.css) 和 [desktop.rs](src/desktop.rs)。[界面核对说明](LAYOUT.md)列出了主要窗口的布局依据和 Windows 适配。Windows 不执行 SwiftUI、Metal 或 AppKit。系统字体、长音排版、网格采样、窗口合成及触控手感可能存在差异。
 
+## 特殊歌词模式
+
+Mac 工程包含歌词偏好。以下效果按 [MeloX 的播放器](../MeloX/Features/Player/) 移植，并与 Windows 桌面控制栏组合。具体实现见 [eva.js](ui/eva.js)、[lyric-stage.js](ui/lyric-stage.js) 和 [pv-host.js](ui/pv-host.js)。
+
+- EVA 按 70% 拉丁字母占比、7 字和 14 字阈值分组。每组独立打乱版面，单字、拉丁文和长句各 3 种，短句 5 种。按 Swift 的相对坐标排版，140 毫秒淡入淡出。Windows 字形边界额外受可见区域约束，防止竖排截断。
+- 天际当前句居中，进场耗时为行时长的 72%，限制在 60 至 460 毫秒。预览句按当前字号的比例缩放。每次换行加入至多 4 组背景字，按四个阶段生长、模糊、淡出，9 秒往返漂移。背景色取自降采样后的封面，使用上游的亮度与饱和度规则。封面不可读取时回退为浅灰。
+- [文字 PV](TextPV/README.md) 依据音频时间和歌词偏移驱动，模板上限为 30 或 60 帧每秒。画布处理上一帧时只保留最新待绘制的帧。暂停时停帧。减少动态效果或速度设为 0 时，按每句时长的 58% 取样，上限 1.4 秒。基础动效与原版模板使用不同的渲染方式。
+- 全屏歌词下单击切换控件，双击定位。切到队列、迷你窗口、无歌词歌曲或退出沉浸时停止对应画布和文字动画。
+
 ## 验证方式
 
-运行[构建脚本](build.ps1)并指定 `-SelfTest`。可用以下命令分别复测默认、减少动态效果和禁用 WebGL 三种模式。每次测试会重写 `%TEMP%\Kotobuki-Smoke\results.json`，请依次等待测试结束。这些参数仅用于自检环境，不会更改系统设置。
+运行[构建脚本](build.ps1)并指定 `-TextPV -SelfTest`。可用以下命令分别复测默认、减少动态效果和禁用 WebGL 三种模式。每次测试会重写 `%TEMP%\Kotobuki-Smoke\results.json`，请依次等待测试结束。这些参数仅用于自检环境，不会更改系统设置。
 
 ```powershell
 $exe = '.\target\dist\Kotobuki-Windows-x64.exe'
@@ -29,3 +38,5 @@ Start-Process -FilePath $exe -ArgumentList '--self-test --disable-webgl' -Window
 [集成检查](tests/smoke.js) 记录展开过程中不同的纵向位置、队列透明度、正反向错开时间、歌词位置和迷你窗口尺寸。还会检查快速切歌、连续导航、打断退出、手动滚动后恢复跟随，以及 WebGL 背景九个采样点的 RGB 变化。自检在实际提交网格绘制后、浏览器合成前读取像素，避免读取已经清空的缓冲区。无 WebGL 时检查分层动画。减少动态效果时检查最终状态。
 
 报告中的 `meshDraws` 为采样期间实际调用 WebGL 绘制网格的次数，`rgbDelta` 为前后两次采样 RGB 分量差的绝对值之和。`frames`、`sampleMs`、`medianMs` 和 `p95Ms` 描述隐藏自检窗口在采样期间的 requestAnimationFrame 回调。它们不能代表显示器实际输出的帧率，也未测量 macOS 帧时间。集成检查还会访问公开音乐服务，网络、地区及曲目授权会影响结果。
+
+指定 `-TextPV` 时，报告中的 `textPV.samples` 记录 18 个模板在两个指定时刻的采样哈希与颜色数。测试还验证画布隔离、手势、歌词切换、暂停和基础动效回退。每个模板两次采样不同只能证明画面会变，无法证明与 SwiftUI 输出逐像素吻合。纯 EXE 自检另行检查无组件状态。
