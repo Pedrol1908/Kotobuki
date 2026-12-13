@@ -245,34 +245,55 @@ function lyricLayoutOptions() {
         lyricSlider('dimAmount', '非焦点暗化', 0, 1, 0.05, '%'))
   );
 }
+function optionVisible(keys) {
+  return keys.split(' ').some((k) => prefs[k]);
+}
+function conditionalSettings(keys, html) {
+  return (
+    '<div data-show-when="' + keys + '"' + (optionVisible(keys) ? '' : ' hidden') + '>' + html + '</div>'
+  );
+}
 function lyricContent() {
   const ranges = { all: '全部歌词', focused: '仅当前句' };
   return (
     '<h3>翻译与注音</h3>' +
     toggleSetting('roma', '显示罗马音') +
-    selectSetting('romaRange', '罗马音显示范围', ranges) +
-    lyricSlider('romaScale', '罗马音大小', 0.5, 0.8, 0.05, '%') +
-    lyricSlider('romaAlpha', '罗马音亮度', 0.4, 0.9, 0.05, '%') +
+    conditionalSettings(
+      'roma',
+      selectSetting('romaRange', '罗马音显示范围', ranges) +
+        lyricSlider('romaScale', '罗马音大小', 0.5, 0.8, 0.05, '%') +
+        lyricSlider('romaAlpha', '罗马音亮度', 0.4, 0.9, 0.05, '%'),
+    ) +
     toggleSetting('translate', '显示翻译') +
-    selectSetting('translationRange', '翻译显示范围', ranges) +
-    lyricSlider('translationScale', '翻译大小', 0.5, 0.8, 0.05, '%') +
-    lyricSlider('translationAlpha', '翻译亮度', 0.4, 0.9, 0.05, '%') +
+    conditionalSettings(
+      'translate',
+      selectSetting('translationRange', '翻译显示范围', ranges) +
+        lyricSlider('translationScale', '翻译大小', 0.5, 0.8, 0.05, '%') +
+        lyricSlider('translationAlpha', '翻译亮度', 0.4, 0.9, 0.05, '%'),
+    ) +
     lyricSourceSettings() +
     '<h3>演唱者布局</h3>' +
     toggleSetting('duet', '合唱分栏') +
     '<h3>逐字歌词</h3>' +
     toggleSetting('word', '逐字高亮与长音膨胀') +
     toggleSetting('pseudoTiming', '逐行歌词估算逐字时间') +
-    selectSetting('lift', '逐字抬升', { word: '按词', char: '按字', off: '关闭' }) +
-    lyricSlider('gradientWidth', '高亮渐变宽度', 0.4, 3, 0.05, '%') +
-    lyricSlider('gradientReduction', '渐变缩减', 0, 1, 0.05, '%') +
-    '<h3>长音与辉光</h3>' +
-    selectSetting('longMode', '长音检测', { char: '按字', word: '按词' }) +
-    lyricSlider('longThreshold', '长音阈值', 300, 1500, 50, 'ms') +
-    lyricSlider('expansion', '长音膨胀', 0, 0.15, 0.01, '%') +
-    toggleSetting('glow', '逐字辉光') +
-    toggleSetting('glowOnlyLong', '仅长音发光') +
-    lyricSlider('glowPower', '辉光强度', 0.4, 1.6, 0.05, '%')
+    conditionalSettings(
+      'word pseudoTiming',
+      '<h3>高亮</h3>' +
+        selectSetting('lift', '逐字抬升', { word: '按词', char: '按字', off: '关闭' }) +
+        lyricSlider('gradientWidth', '高亮渐变宽度', 0.4, 3, 0.05, '%') +
+        lyricSlider('gradientReduction', '渐变缩减', 0, 1, 0.05, '%') +
+        '<h3>长音与辉光</h3>' +
+        selectSetting('longMode', '长音检测', { char: '按字', word: '按词' }) +
+        lyricSlider('longThreshold', '长音阈值', 300, 1500, 50, 'ms') +
+        lyricSlider('expansion', '长音膨胀', 0, 0.15, 0.01, '%') +
+        toggleSetting('glow', '逐字辉光') +
+        conditionalSettings(
+          'glow',
+          toggleSetting('glowOnlyLong', '仅长音发光') +
+            lyricSlider('glowPower', '辉光强度', 0.4, 1.6, 0.05, '%'),
+        ),
+    )
   );
 }
 function lyricInteraction() {
@@ -280,10 +301,10 @@ function lyricInteraction() {
     '<h3>浏览与跳转</h3>' +
     toggleSetting('tapSeek', '点击歌词定位（全屏动效双击）') +
     toggleSetting('followLyrics', '自动跟随播放') +
-    lyricSlider('followDelay', '恢复跟随延迟', 1, 10, 0.5, '秒') +
+    conditionalSettings('followLyrics', lyricSlider('followDelay', '恢复跟随延迟', 1, 10, 1, '秒')) +
     toggleSetting('longPressShare', '长按歌词分享') +
     '<h3>同步</h3>' +
-    lyricSlider('offset', '歌词提前量', -4000, 5000, 50, 'ms') +
+    lyricSlider('offset', '歌词提前量', 0, 5000, 100, 'ms') +
     toggleSetting('timedOffset', '逐字歌词也应用提前量') +
     toggleSetting('systemLyrics', '窗口标题与系统播放信息显示歌词')
   );
@@ -327,11 +348,17 @@ function lyricAnimation() {
     lyricSlider('snap', '直接定位阈值', 50, 500, 1, 'ms') +
     '<h3>回弹与焦点</h3>' +
     toggleSetting('movementBounce', '移动回弹') +
-    lyricSlider('bounceAmount', '最大回弹', 0, 0.8, 0.01, '%') +
-    lyricSlider('bounceGradient', '回弹梯度', 0, 1, 0.01, '%') +
+    conditionalSettings(
+      'movementBounce',
+      lyricSlider('bounceAmount', '最大回弹', 0, 0.8, 0.01, '%') +
+        lyricSlider('bounceGradient', '回弹梯度', 0, 1, 0.01, '%'),
+    ) +
     toggleSetting('scaleBounce', '缩放回弹') +
-    lyricSlider('scaleDuration', '缩放时长', 0.15, 0.8, 0.01, '秒') +
-    lyricSlider('scaleAmount', '缩放弹性', 0, 0.5, 0.01, '%') +
+    conditionalSettings(
+      'scaleBounce',
+      lyricSlider('scaleDuration', '缩放时长', 0.15, 0.8, 0.01, '秒') +
+        lyricSlider('scaleAmount', '缩放弹性', 0, 0.5, 0.01, '%'),
+    ) +
     lyricSlider('focusLead', '焦点颜色提前量', -300, 300, 5, 'ms')
   );
 }

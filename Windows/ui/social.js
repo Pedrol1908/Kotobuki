@@ -840,6 +840,39 @@ async function openSettings(tab = 'general') {
   if (!preferences.open) preferences.showModal();
   else
     motion.animate($('.settingsScroll', preferences), 'settings-page', [{ opacity: 0 }, { opacity: 1 }], 220);
+  if (tab === 'play') populateAudioPreferences($('.audioPreferences', preferences));
+}
+// Device enumeration may wait for the document to become visible. Populate
+// only the two device controls, without waiting to display the other settings.
+function populateAudioPreferences(
+  box,
+  readVolume = () => rpc('volume'),
+  enumerate = () => navigator.mediaDevices?.enumerateDevices(),
+) {
+  const fill = async (selector, read, render) => {
+    try {
+      const value = await read();
+      if (box.isConnected) $(selector, box).innerHTML = render(value);
+    } catch {
+      // The other controls still work without access to this device.
+    }
+  };
+  return Promise.all([
+    fill('.systemVolume', readVolume, (sys) =>
+      Number.isFinite(sys)
+        ? `<label class="setting">系统音量<input id="sysvol" type="range" min="0" max="100" value="${Math.round(sys * 100)}"></label>`
+        : '',
+    ),
+    fill('.outputDevices', enumerate, (items) => {
+      const devices = (items || []).filter((x) => x.kind === 'audiooutput' && x.deviceId);
+      return devices.length && AudioContext.prototype.setSinkId
+        ? selectSetting('sink', '音频输出', {
+            '': '系统默认',
+            ...Object.fromEntries(devices.map((x) => [x.deviceId, x.label || x.deviceId.slice(0, 6)])),
+          })
+        : '';
+    }),
+  ]);
 }
 function refreshSettings() {
   if (preferences.open) return openSettings(preferences.dataset.tab);
@@ -917,10 +950,6 @@ async function settingsContent(tab) {
       toggleSetting('autoUpdate', '启动时检查更新') +
       `<div class="setting">Kotobuki ${esc(version)}${pill('update', '检查更新')}${pill('settingTab', '关于', 'about')}</div>`;
   if (tab === 'play') {
-    let sys = await rpc('volume').catch(() => null);
-    let devices = ((await navigator.mediaDevices?.enumerateDevices().catch(() => [])) || []).filter(
-      (x) => x.kind === 'audiooutput' && x.deviceId,
-    );
     body =
       '<div class="setting"><span>均衡器</span>' +
       pill('settingTab', '调整音效', 'eq') +
@@ -937,15 +966,7 @@ async function settingsContent(tab) {
       toggleSetting('shrink', '暂停时缩小封面') +
       toggleSetting('beat', '节拍暗角') +
       toggleSetting('pauseDevice', '音频设备变化时暂停') +
-      (sys != null
-        ? `<label class="setting">系统音量<input id="sysvol" type="range" min="0" max="100" value="${Math.round(sys * 100)}"></label>`
-        : '') +
-      (devices.length && AudioContext.prototype.setSinkId
-        ? selectSetting('sink', '音频输出', {
-            '': '系统默认',
-            ...Object.fromEntries(devices.map((x) => [x.deviceId, x.label || x.deviceId.slice(0, 6)])),
-          })
-        : '') +
+      '<div class="audioPreferences"><div class="systemVolume"></div><div class="outputDevices"></div></div>' +
       '<h3>自动过渡</h3>' +
       selectSetting('mix', '过渡模式', { off: '关闭', smart: '智能过渡', fixed: '固定交叉淡化' }) +
       selectSetting('mixBars', '过渡长度', { 4: '4 小节', 8: '8 小节', 16: '16 小节' }) +
@@ -1031,6 +1052,11 @@ function settingsChange(e) {
     }
     prefs[pref] =
       el.type === 'checkbox' ? el.checked : typeof defaults[pref] === 'number' ? +el.value : el.value;
+    const lyricBox = el.closest('.lyricOptions');
+    if (lyricBox && el.type === 'checkbox') {
+      for (const section of $$('[data-show-when]', lyricBox))
+        section.hidden = !optionVisible(section.dataset.showWhen);
+    }
     if (el.type === 'range') {
       const out = el.nextElementSibling;
       out.textContent = out.dataset.unit ? lyricValue(+el.value, out.dataset.unit) : el.value;

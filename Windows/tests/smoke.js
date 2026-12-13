@@ -2034,7 +2034,27 @@
       await shot('light');
       await go('settings', { tab: 'play' });
       assert($('[data-pref=mix]') && $('[data-pref=speed]'), '浅色播放设置');
+      const probe = $('.audioPreferences', preferences).cloneNode(false);
+      probe.innerHTML = '<div class="systemVolume"></div><div class="outputDevices"></div>';
+      probe.hidden = true;
+      preferences.append(probe);
+      let releaseDevices;
+      const delayed = populateAudioPreferences(
+        probe,
+        async () => 0.56,
+        () => new Promise((resolve) => (releaseDevices = resolve)),
+      );
+      await until(() => $('#sysvol', probe)?.value === '56');
+      assert(!$('.outputDevices', probe).children.length, '音频设备查询未返回时仍可显示系统音量');
       await go('settings', { tab: 'lyrics' });
+      releaseDevices([{ kind: 'audiooutput', deviceId: 'test', label: '示例' }]);
+      await delayed;
+      assert(
+        !probe.isConnected &&
+          !$('.outputDevices', probe).children.length &&
+          !$('.audioPreferences', preferences),
+        '迟到的设备结果不覆盖新设置页',
+      );
       assert(
         $('[data-pref=style]')?.options.length === 4 && $('[data-pref=pv]')?.options.length === 18,
         '四种歌词布局与 18 种 PV 动效',
@@ -2048,7 +2068,9 @@
           else el.value = v;
           el.dispatchEvent(new Event('input', { bubbles: true }));
         };
-        await Promise.allSettled(preferences.getAnimations().map((a) => a.finished));
+        await until(() =>
+          preferences.getAnimations().every((a) => !['pending', 'running'].includes(a.playState)),
+        );
         layout.lyricSettings = {
           general: rect('#preferences .settingsScroll > .tabs'),
           pages: rect('#preferences .lyricOptions > .tabs'),
@@ -2069,6 +2091,15 @@
           '旧版自定义预设显示焦点与排版控制',
         );
         choose('animation');
+        const visiblePref = (k) => !!$('[data-pref="' + k + '"]', preferences)?.getClientRects().length;
+        setPref('movementBounce', false);
+        setPref('scaleBounce', false);
+        assert(
+          !visiblePref('bounceAmount') && !visiblePref('scaleDuration') && visiblePref('focusLead'),
+          '关闭回弹时隐藏关联参数，保留焦点提前量',
+        );
+        setPref('movementBounce', true);
+        setPref('scaleBounce', true);
         setPref('delayPerLine', 28);
         setPref('lyricHz', 90);
         assert(
@@ -2076,6 +2107,31 @@
           '自定义动效参数即时生效',
         );
         choose('content');
+        setPref('roma', false);
+        setPref('translate', false);
+        setPref('word', false);
+        setPref('pseudoTiming', false);
+        assert(
+          !visiblePref('romaScale') &&
+            !visiblePref('translationScale') &&
+            !visiblePref('longMode') &&
+            visiblePref('lyricSource'),
+          '关闭注音、翻译和逐字后折叠相关选项',
+        );
+        setPref('pseudoTiming', true);
+        const preview = document.createElement('div');
+        preview.innerHTML = '<span>' + lyricUnits(parseLyric('[00:00]天空')[0]) + '</span>';
+        motion.words(preview, 1000, true);
+        assert(
+          visiblePref('longMode') &&
+            $('i', preview)?.style.getPropertyValue('--progress') === '0.5000' &&
+            !lyricUnits(parseLyric('[0,800](0,800,0)天空')[0]).includes('data-at='),
+          '伪逐字与官方逐字开关可独立启用',
+        );
+        setPref('roma', true);
+        setPref('translate', true);
+        setPref('word', true);
+        setPref('pseudoTiming', false);
         setPref('romaRange', 'focused');
         setPref('translationRange', 'focused');
         assert(
@@ -2084,6 +2140,9 @@
           '独立设置翻译和罗马音显示范围',
         );
         choose('interaction');
+        setPref('followLyrics', false);
+        assert(!visiblePref('followDelay') && visiblePref('timedOffset'), '关闭自动跟随后仅收起恢复延迟');
+        setPref('followLyrics', true);
         setPref('followDelay', 5);
         assert(prefs.followDelay === 5 && $('[data-pref=followLyrics]'), '浏览与跟随设置');
         choose('extensions');
@@ -2333,9 +2392,12 @@
           '多选文件按 3 个并发任务排队',
         );
         assert(download(items.slice(0, 3)) === 0, '自动忽略在队重复项');
-        await until(() => $$('#jobs progress[value]').length === 3);
+        // The transfer announces its expected length before reading the first
+        // chunk. A determinate bar at 0% is not evidence of a byte transfer.
+        const moving = () => $$('#jobs progress[value]').filter((bar) => bar.value > 0 && bar.value < 100);
+        await until(() => moving().length === 3);
         assert(
-          $$('#jobs .transfer').length === 5 && $('#jobs progress').value > 0,
+          $$('#jobs .transfer').length === 5 && moving().length === 3,
           '隔离 WAV 经过真实下载队列并显示字节进度',
         );
         const task = downloadTasks.at(-1),

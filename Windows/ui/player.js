@@ -949,8 +949,8 @@ function animateLyricsIn() {
     );
 }
 const letterSegments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-function lyricUnits(l) {
-  if (!prefs.word || !l.words.length || (!l.timed && !prefs.pseudoTiming)) return esc(l.text);
+function lyricUnits(l, pseudo = prefs.pseudoTiming) {
+  if (!l.words.length || !(l.timed ? prefs.word : pseudo)) return esc(l.text);
   return l.words
     .map((w) => {
       const parts =
@@ -971,10 +971,11 @@ function lyricUnits(l) {
 function lyricHTML() {
   if (!lyrics.length) return empty(nowTrack() ? '暂无同步歌词' : '选择一首歌曲开始播放');
   const duet = prefs.duet && lyrics.some((l) => l.flipped);
+  const pseudo = prefs.pseudoTiming && !lyrics.some((l) => l.timed);
   return `<div class="lines${duet ? ' duet' : ''}${lyrics[0]?.plain ? ' plain' : ''}" data-pv="${prefs.pv}">${lyrics
     .map((l, i) => {
       const bg = l.background;
-      return `<button class="line${duet && l.flipped ? ' flipped' : ''}" data-a="line" data-v="${i}"><span>${lyricUnits(l)}</span>
+      return `<button class="line${duet && l.flipped ? ' flipped' : ''}" data-a="line" data-v="${i}"><span>${lyricUnits(l, pseudo)}</span>
     ${prefs.roma && l.roma ? `<small class="roma">${esc(l.roma)}</small>` : ''}${prefs.translate && l.translation ? `<small class="translation">${esc(l.translation)}</small>` : ''}${bg ? `<span class="backing"><span>${lyricUnits(bg)}</span>${prefs.translate && bg.translation ? `<small class="translation">${esc(bg.translation)}</small>` : ''}</span>` : ''}</button>`;
     })
     .join('')}</div><div class="countdown" aria-hidden="true" hidden><i></i><i></i><i></i></div>`;

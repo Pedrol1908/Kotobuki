@@ -315,7 +315,7 @@ const motion = (() => {
     return t * t * t * (t * (t * 6 - 15) + 10);
   }
   function words(active, pos, reset) {
-    if (!active?.firstElementChild || !prefs.word) return;
+    if (!active?.firstElementChild || !(prefs.word || prefs.pseudoTiming)) return;
     const state = (active.progress ??= Array.from(active.firstElementChild.children, (el) => ({
       el,
       at: +el.dataset.at,
