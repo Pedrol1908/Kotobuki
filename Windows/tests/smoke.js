@@ -65,7 +65,7 @@
       assert(parseLyric('[00:01.3][00:04.05]hello')[1].at === 4050, 'LRC 多时间戳');
     });
     await group('本地', async () => {
-      const track = tracks.find((x) => x.local);
+      const track = tracks.find((x) => x.local && x.dt === 4000);
       assert(track?.dt === 4000 && track.lyrics, 'WAV metadata & LRC');
       let r = await fetch('file/' + track.id, { headers: { Range: 'bytes=8-11' } });
       assert(r.status === 206 && (await r.text()) === 'WAVE', 'Range seek');
@@ -91,8 +91,175 @@
       assert(!queue.length && current === -1, '清空播放队列');
     });
     await save();
+    await group('持续听歌识曲', async () => {
+      const render = async (limit) => {
+        const ctx = new OfflineAudioContext(1, 8000 * 12, 8000);
+        const source = ctx.createBufferSource();
+        source.buffer = ctx.createBuffer(1, ctx.length, 8000);
+        const data = source.buffer.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.floor(i / 8000) / 12;
+        const snapshots = [];
+        const node = await captureSamples(ctx, source, limit);
+        node.port.onmessage = ({ data }) => {
+          if (data.samples) snapshots.push(data.samples);
+        };
+        source.start();
+        const output = await ctx.startRendering();
+        await until(() => snapshots.length >= (limit || 12) / 3);
+        node.disconnect();
+        return { snapshots, silent: output.getChannelData(0).every((v) => v === 0) };
+      };
+      const live = await render(0),
+        fixed = await render(6);
+      assert(live.silent && fixed.silent, '识曲工作线程不回放采集的音频');
+      assert(
+        live.snapshots.map((v) => v.length).join(',') === '24000,48000,72000,72000' &&
+          near(live.snapshots.at(-1)[0], 0.25, 0.0001) &&
+          near(live.snapshots.at(-1).at(-1), 11 / 12, 0.0001),
+        '每三秒处理最近九秒音频',
+      );
+      assert(
+        fixed.snapshots.length === 2 && fixed.snapshots[1].length === 48000,
+        '固定识别在设置时长停止采集',
+      );
+      const entry = (id) => ({ song: { id, name: 'sample' + id }, startTime: 3400 });
+      const matches = mergeMatches([entry(8)], [entry(1), entry(1), entry(0), entry(2), entry(8)]);
+      assert(
+        matches.map((x) => x.song.id).join(',') === '1,2,8' &&
+          mergeMatches(
+            matches,
+            Array.from({ length: 125 }, (_, i) => entry(i + 10)),
+          ).length === 100,
+        '持续识曲去重、更新与百首上限',
+      );
+      const fp = await fingerprint(live.snapshots.at(-1));
+      assert(typeof fp === 'string' && fp.length > 1, '九秒窗口本地音频指纹');
+    });
+    await group('BeatNet 智能过渡', async () => {
+      const saved = { ...prefs };
+      try {
+        const track = tracks.find((x) => x.local && x.name === 'BeatNet-120');
+        assert(track?.dt === 64000, 'BeatNet 64 秒测试音');
+        const deny = await fetch('beatnet', { method: 'POST', body: new Float32Array([0]) });
+        const invalid = await fetch('beatnet', {
+          method: 'POST',
+          headers: { 'X-Kotobuki': '1' },
+          body: new Float32Array([NaN]),
+        });
+        assert(!deny.ok && !invalid.ok, '拒绝缺少会话请求头或含非有限值的 PCM');
+        Object.assign(prefs, { mix: 'smart', loop: 0, mixBars: 4, mixTail: 0, speed: 2, beat: true });
+        await playSet([track, track]);
+        await until(() => autoMix.plan);
+        const t = autoMix.analysis,
+          plan = autoMix.plan;
+        report.beatNet = { segments: t?.segments, bpm: t?.bpm, confidence: t?.confidence, plan };
+        assert(
+          t?.segments === 2 && t.beat.length === 3200 && t.stats.count === 870400,
+          '完整分段分析和 50 Hz 时间线',
+        );
+        assert(
+          near(t.bpm, 120, 0.1) && t.confidence > 0.42 && t.beats.length === 128 && t.downbeats.length === 32,
+          'BeatNet 节拍、重拍和置信度',
+        );
+        const pulse = t.triggers.findIndex((v) => v > 0);
+        assert(pulse >= 0 && beatNet.pulse(t, pulse / 50 + 0.055) > 0.8, '联合起音触发节拍暗角');
+        assert(
+          plan.kind === 'smart' && near(plan.seconds, 8, 0.001) && plan.start > 40 && plan.at <= 16,
+          '八秒智能过渡与切入点评分',
+        );
+        assert(
+          mixPlan.make({ ...prefs, mixTail: 4, mixFallback: 'shortCrossfade' }, 64, 64).start === 53 &&
+            mixPlan.make({ ...prefs, mixFallback: 'normal' }, 64, 64) === null,
+          '分析不可用时的备用方案',
+        );
+        const tempo = mixPlan.make({ ...prefs, mixMaxTempo: 8 }, 64, 64, t, { ...t, bpm: 126 });
+        assert(
+          near(tempo.outRate, 1.05, 0.001) &&
+            near(tempo.inRate, 120 / 126, 0.001) &&
+            near(mixPlan.progress(mixPlan.content(8, 1, 1.05, 0.63), 8, 1, 1.05), 0.63, 0.00001),
+          '双向节奏匹配及变速积分反解',
+        );
+        assert(
+          near(mixPlan.gains(0.5, 'equalPower')[1], Math.SQRT1_2, 0.0001) &&
+            mixPlan.gains(0.25, 'linear')[1] === 0.25 &&
+            mixPlan.gains(0.25, 'smooth')[1] === 0.15625,
+          '等功率、平滑和线性曲线',
+        );
+        assert(
+          getComputedStyle($('#vignette')).backgroundImage.includes('radial-gradient'),
+          '圆形渐变暗角渲染',
+        );
+        await openSettings('beatnet');
+        await shot('beatnet');
+        assert($('#beatNetPanel')?.textContent.includes('120.0'), 'BeatNet 实时分析详情');
+        preferences.close();
+        const old = audio;
+        seek(plan.start - 0.35);
+        await until(() => autoMix.active?.progress > 0.08);
+        const r = autoMix.active;
+        assert(
+          old === audio && current === 0 && !r.next.paused && r.next.deck.bands[0].gain.value < 0,
+          '提前预载、双轨播放与三段均衡',
+        );
+        await toggle(false);
+        const position = r.next.currentTime;
+        await wait(180);
+        assert(
+          r.next.paused && old.paused && near(position, r.next.currentTime, 0.02),
+          '淡化期间同时暂停两轨',
+        );
+        await toggle(true);
+        await until(() => current === 1);
+        assert(
+          audio === r.next && r.progress >= 0.5 && r.progress < 0.75 && old.deck.level.gain.value > 0,
+          '过渡中点交接播放器',
+        );
+        await until(() => !autoMix.active);
+        await wait(100);
+        assert(
+          !old.src &&
+            !old.deck &&
+            near(audio.deck.level.gain.value, 1, 0.01) &&
+            near(audio.deck.bands[0].gain.value, 0, 0.01) &&
+            audio.playbackRate === 2,
+          '结束后释放旧轨并恢复音量、均衡与速度',
+        );
+        Object.assign(prefs, { mix: 'fixed', fade: 3, beat: false });
+        await play(0);
+        await until(() => autoMix.plan?.kind === 'fixed');
+        seek(61.1);
+        await until(() => autoMix.active?.progress > 0.04);
+        const discard = autoMix.active.next;
+        seek(2);
+        assert(!autoMix.active && !discard.src && current === 0, '固定淡化期间跳转保留当前音轨');
+        await until(() => autoMix.plan?.kind === 'fixed');
+        seek(61.1);
+        await until(() => autoMix.active?.handed);
+        const retained = audio,
+          oldDeck = autoMix.active.old;
+        seek(3);
+        assert(
+          audio === retained && !oldDeck.src && current === 1 && !autoMix.active,
+          '过渡交接后跳转保留新音轨',
+        );
+        await play(0);
+        await until(() => autoMix.plan);
+        queue.pop();
+        autoMix.tick();
+        assert(!autoMix.plan, '队列移除下一首时撤销预载');
+        queue.push(track);
+        prefs.loop = 2;
+        autoMix.change();
+        await wait(180);
+        assert(!autoMix.plan, '单曲循环不准备下一首');
+      } finally {
+        if (preferences.open) preferences.close();
+        clearQueue();
+        prefs = saved;
+      }
+    });
     await group('动画与定位', async () => {
-      const track = tracks.find((x) => x.local);
+      const track = tracks.find((x) => x.local && x.dt === 4000);
       const reduced = motion.reduce.matches;
       const metrics = (report.motion = { reduced });
       const player = $('#immersive');
@@ -314,7 +481,7 @@
     });
     await group('迷你窗口', async () => {
       const original = [innerWidth, innerHeight];
-      const track = tracks.find((t) => t.local);
+      const track = tracks.find((t) => t.local && t.dt === 4000);
       await playSet([track, track]);
       await until(() => audio.currentTime > 0 && lyrics.length);
       await toggle(false);
@@ -600,12 +767,34 @@
       assert($$('.card', page).length > 0, '精品歌单列表');
       await go('podcasts');
       assert($$('.card', page).length > 0, '播客分类与推荐');
+      assert(
+        page.textContent.includes('编辑推荐') &&
+          page.textContent.includes('最新节目') &&
+          playingList.some((t) => t.program),
+        '广播页编辑推荐与最新节目',
+      );
+      await shot('podcasts');
       let p = (await podcastList())[0];
       await go('detail', { id: p.id, kind: 'podcast' });
       assert(
         playingList.some((t) => t.program),
         '播客节目详情',
       );
+      const filter = $('#episodeFilter'),
+        initial = playingList.slice();
+      filter.value = initial[0].name;
+      filter.dispatchEvent(new Event('input', { bubbles: true }));
+      assert(playingList[0]?.id === initial[0].id, '在播客内按节目搜索');
+      filter.value = '';
+      filter.dispatchEvent(new Event('input', { bubbles: true }));
+      assert(playingList.length === initial.length, '清除节目筛选恢复完整播放列表');
+      showProgram(initial[0]);
+      await shot('episode');
+      assert(
+        $('.episodeArt', dialog) && $('[data-a=programPlay]', dialog) && dialog.textContent.includes('时长'),
+        '节目封面、时长和播放入口',
+      );
+      dialog.close();
       await go('search', { type: 10, q: 'Beyond' });
       assert($$('.card', page).length > 0, '专辑搜索');
       await go('search', { type: 100, q: 'Beyond' });
@@ -708,10 +897,111 @@
       prefs.theme = 'dark';
       applyTheme();
     });
+    await group('首页推荐分区', async () => {
+      const old = api,
+        oldProfile = profile,
+        oldLiked = liked,
+        oldArea = prefs.area,
+        oldLists = accountLists;
+      try {
+        const block = (blockCode, title, ...resources) => ({
+          blockCode,
+          uiElement: { subTitle: { title } },
+          creatives: [{ resources }],
+        });
+        const item = {
+          resourceType: 'playlist',
+          resourceId: '7',
+          uiElement: { mainTitle: { title: '测试歌单' } },
+        };
+        const song = { resourceType: 'song', resourceExtInfo: { songData: { id: 45, name: 'sample' } } };
+        const voice = {
+          resourceType: 'dj_program',
+          resourceExtInfo: { djProgram: { id: 65, name: '节目' } },
+        };
+        const content = {
+          blocks: [
+            block('HOMEPAGE_BLOCK_PLAYLIST_RCMD', '', item, item),
+            block('', '近期 云村热播', song),
+            block('', '根据一首歌为你推荐', song),
+            block('HOMEPAGE_BLOCK_TOPLIST', '', item),
+            block('', '测试的歌单', item),
+            block('HOMEPAGE_BLOCK_MGC_PLAYLIST', '', item),
+            block('', '华语最近的热门歌曲', song),
+            block('', '从你喜欢的歌开始漫游', song),
+            block('', '根据你喜爱的歌曲推荐', song),
+            block('HOMEPAGE_VOICELIST_RCMD', '', voice),
+          ],
+        };
+        const parsed = parseHomeFeed(content);
+        assert(
+          parsed.size === 10 &&
+            parsed.get('radarLists').items[0].id === 7 &&
+            parsed.get('lists').items.length === 1,
+          '模拟十类首页推荐、私人雷达与重复卡片过滤',
+        );
+        assert(
+          parsed.get('podcasts').kind === 'program' && parsed.get('podcasts').items[0].id === 65,
+          '模拟已听播客推荐',
+        );
+        profile = { userId: 7, nickname: '测试' };
+        prefs.area = 0;
+        liked = new Set([321]);
+        accountLists = [
+          { id: 6, name: '雷达', creator: { userId: 8 } },
+          { id: 7, creator: { userId: 7 } },
+        ];
+        const calls = [];
+        api = async (path, data) => {
+          calls.push([path, data]);
+          if (path === 'homepage/block/page') return { data: { blocks: [] } };
+          if (path === 'v1/discovery/new/songs')
+            return { data: Array.from({ length: 24 }, (_, n) => ({ id: n + 1 })) };
+          if (path === 'v1/radio/get') return { data: [{ id: 8 }] };
+          if (path === 'v1/discovery/simiSong') return { songs: [{ id: data.songid + 1 }] };
+          if (path === 'personalized/newsong') return { result: [{ song: { id: 99 } }] };
+          if (path === 'program/recommend/v1') return { programs: [{ id: 11 }] };
+          throw Error(path);
+        };
+        const src = homeSource(['regional', 'trending']);
+        const [a, b, c, d, e, f, g, h] = await Promise.all(
+          [
+            'trending',
+            'regional',
+            'roam',
+            'favorites',
+            'saved',
+            'radarLists',
+            'tailoredSongs',
+            'podcasts',
+          ].map(src.get),
+        );
+        assert(
+          a.items.length === 12 &&
+            b.items[0].id === 13 &&
+            calls.filter(([p]) => p === 'v1/discovery/new/songs').length === 1,
+          '同区域推荐复用请求并避免曲目重叠',
+        );
+        assert(
+          c.items[0].id === 8 && d.items[0].id === 322 && calls.some(([_, v]) => v.mode === 'EXPLORE'),
+          '模拟喜爱歌曲漫游与相似推荐',
+        );
+        assert(
+          e.items[0].id === 7 && f.items[0].id === 6 && g.items[0].id === 99 && h.items[0].id === 11,
+          '模拟歌单、雷达、个性新歌与节目回退',
+        );
+      } finally {
+        api = old;
+        profile = oldProfile;
+        liked = oldLiked;
+        prefs.area = oldArea;
+        accountLists = oldLists;
+      }
+    });
     await group('离线错误处理和会话', async () => {
       await go('cloud');
       assert(page.textContent.includes('登录'), '未登录云盘提示');
-      const item = tracks.find((x) => x.local);
+      const item = tracks.find((x) => x.local && x.dt === 4000);
       assert((await resolveTrack(item)).url.startsWith('file/'), '本地曲目离线解析');
       const invalid = await fetch('file/' + item.id, { headers: { Range: 'bytes=9999999-' } });
       assert(invalid.status === 416, '越界 Range 请求');

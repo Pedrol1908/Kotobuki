@@ -581,7 +581,7 @@ async function fingerprint(samples) {
     }),
   ]);
 }
-const recognitionOptions = { 3: '3 秒', 6: '6 秒', 9: '9 秒' };
+const recognitionOptions = { 0: '持续识别', 3: '3 秒', 6: '6 秒', 9: '9 秒' };
 function onboarding(value = '0') {
   if (value === 'start' || value === 'login') {
     prefs.intro = true;
@@ -634,83 +634,221 @@ actions.introTheme = (key, b) => {
   for (const item of $$('button', b.parentElement)) item.classList.toggle('chosen', b === item);
   persist();
 };
+function mergeMatches(old, entries) {
+  const seen = new Set(),
+    fresh = [];
+  for (const item of entries) {
+    const id = item.song?.id;
+    if (!(id > 0) || seen.has(id)) continue;
+    seen.add(id);
+    fresh.push({ song: item.song, startTime: Math.max(0, Number(item.startTime) || 0) });
+  }
+  const result = old.slice();
+  for (const item of fresh.reverse()) {
+    const i = result.findIndex((x) => x.song.id === item.song.id);
+    if (i < 0) result.unshift(item);
+    else result[i] = item;
+  }
+  return result.slice(0, 100);
+}
+function recognitionResults(results) {
+  if (!results.length) return empty('未识别到歌曲，换一段试试。', pill('recognize', '重新识别'));
+  return (
+    '<div class="cards">' +
+    results
+      .map(
+        (item) =>
+          '<div>' +
+          card(item.song, 'song') +
+          '<small>匹配位置 ' +
+          fmt(item.startTime / 1000) +
+          '</small></div>',
+      )
+      .join('') +
+    '</div>'
+  );
+}
+async function captureSamples(context, source, seconds) {
+  await context.audioWorklet.addModule('recognition-worklet.js');
+  const node = new AudioWorkletNode(context, 'song-recognition', {
+    processorOptions: { seconds },
+    channelCount: 1,
+    channelCountMode: 'explicit',
+    outputChannelCount: [1],
+  });
+  source.connect(node).connect(context.destination);
+  return node;
+}
 async function recognize(method) {
-  const seconds = recognitionTime();
-  const system = method === 'system';
-  const stream = system
-    ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
-    : await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false },
-      });
-  let rec, m, stop;
-  const close = () => {
-    if (rec?.state === 'recording') rec.stop();
-    stream.getTracks().forEach((t) => t.stop());
+  const seconds = recognitionTime(),
+    continuous = seconds === 0;
+  prefs.recognitionSource = method;
+  persist();
+  const session = modal(
+    '正在听歌识曲',
+    '<div class="welcome"><div class="pulse">' +
+      icon('wave') +
+      '</div>' +
+      '<p id="recordTime">正在等待授权…</p>' +
+      pill(continuous ? 'stopListening' : 'dismiss', continuous ? '结束识别' : '取消') +
+      '</div><div id="liveMatches"></div>',
+    continuous,
+  );
+  const valid = () => modalId === session && dialog.open;
+  let stream,
+    context,
+    node,
+    timeout,
+    finished = false,
+    busy = false,
+    pending,
+    results = [];
+  const halt = () => {
+    clearTimeout(timeout);
+    stream?.getTracks().forEach((t) => t.stop());
+    node?.disconnect();
+    if (context && context.state !== 'closed') context.close().catch(() => {});
   };
-  try {
-    if (!stream.getAudioTracks().length) throw Error('请在选择共享内容时勾选共享音频');
-    const chunks = [];
-    m = modal(
-      '正在听歌识曲',
-      '<div class="welcome"><div class="pulse">' +
-        icon('wave') +
-        `</div><p id="recordTime">采集 ${seconds} 秒音频…</p>` +
-        pill('dismiss', '取消') +
-        '</div>',
-    );
-    dialog.addEventListener('close', close, { once: true });
-    rec = new MediaRecorder(new MediaStream(stream.getAudioTracks()));
-    rec.ondataavailable = (e) => chunks.push(e.data);
-    stop = new Promise((res, rej) => {
-      rec.onstop = res;
-      rec.onerror = () => rej(Error('录音失败'));
-    });
-    rec.start();
-    for (let i = seconds; i > 0 && dialog.open && modalId === m; i--) {
-      $('#recordTime').textContent = `聆听中 · ${i} 秒`;
-      await wait(1000);
+  const end = () => {
+    finished = true;
+    halt();
+    observer.disconnect();
+    dialog.removeEventListener('close', end);
+    if (actions.stopListening === stop) delete actions.stopListening;
+  };
+  const stop = () => {
+    end();
+    if (valid()) modal('识别结果', recognitionResults(results), true);
+  };
+  const fail = (e) => {
+    if (finished) return;
+    end();
+    if (valid())
+      modal(
+        '未完成识别',
+        '<p>' +
+          esc(e.message) +
+          '</p>' +
+          pill('recognize', '重试') +
+          (results.length ? recognitionResults(results) : ''),
+      );
+  };
+  const observer = new MutationObserver(() => {
+    if (!valid()) end();
+  });
+  observer.observe($('#modal'), { childList: true });
+  dialog.addEventListener('close', end, { once: true });
+  actions.stopListening = stop;
+  const active = () => !finished && valid();
+  const watchdog = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => fail(Error('未收到音频数据，请检查输入设备和授权')), 7000);
+  };
+  async function query() {
+    if (busy || !pending || !active()) return;
+    busy = true;
+    const snapshot = pending;
+    pending = null;
+    try {
+      const fp = await fingerprint(snapshot.samples);
+      if (!active()) return;
+      const d = await rpc('match', { fp, duration: String(snapshot.samples.length / 8000) });
+      if (!active()) return;
+      const matches = mergeMatches([], d.data?.result || []);
+      if (matches.length) {
+        results = mergeMatches(results, matches);
+        if (!continuous) halt();
+        $('#liveMatches').innerHTML = recognitionResults(results);
+        const songs = await details(matches.map((x) => x.song.id)).catch(() => []);
+        if (!active()) return;
+        const byId = new Map(songs.map((t) => [t.id, t]));
+        results = results.map((x) => ({ ...x, song: byId.get(x.song.id) || x.song }));
+        if (!continuous) return stop();
+        $('#liveMatches').innerHTML = recognitionResults(results);
+      }
+      if (snapshot.elapsed === seconds) return stop();
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+      if (pending && active()) query();
     }
-    close();
-    await stop;
-    if (modalId !== m || !dialog.open) return;
-    $('#recordTime').textContent = '正在匹配曲库…';
-    const offline = new OfflineAudioContext(1, seconds * 8000, 8000);
-    const buffer = await offline.decodeAudioData(await new Blob(chunks).arrayBuffer());
-    const source = offline.createBufferSource();
-    source.buffer = buffer;
-    source.connect(offline.destination);
-    source.start();
-    let fp = await fingerprint((await offline.startRendering()).getChannelData(0));
-    if (modalId !== m) return;
-    let d = await rpc('match', { fp, duration: String(seconds) });
-    if (modalId !== m) return;
-    const result = (d.data?.result || []).map((x) => x.song).filter(Boolean);
-    modal(
-      '识别结果',
-      result.length
-        ? cards(result, 'song')
-        : empty('未识别到歌曲，换一段试试。', pill('recognize', '重新识别')),
-      true,
+  }
+  try {
+    stream =
+      method === 'system'
+        ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+        : await navigator.mediaDevices.getUserMedia({
+            audio: {
+              channelCount: 1,
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+            },
+          });
+    if (!active()) {
+      halt();
+      return;
+    }
+    if (!stream.getAudioTracks().length) throw Error('请在选择共享内容时勾选共享音频');
+    for (const track of stream.getTracks())
+      track.onended = () => {
+        if (active()) stop();
+      };
+    context = new AudioContext({ sampleRate: 8000 });
+    node = await captureSamples(
+      context,
+      context.createMediaStreamSource(new MediaStream(stream.getAudioTracks())),
+      seconds,
     );
-  } finally {
-    close();
-    dialog.removeEventListener('close', close);
+    if (!active()) {
+      halt();
+      return;
+    }
+    node.onprocessorerror = () => fail(Error('录音处理失败'));
+    node.port.onmessage = ({ data }) => {
+      if (!active()) return;
+      const { elapsed, samples } = data;
+      $('#recordTime').textContent = continuous
+        ? '持续识别中 · ' + fmt(elapsed)
+        : '聆听中 · ' + (seconds - elapsed) + ' 秒';
+      if (!samples) return;
+      if (elapsed === seconds) {
+        halt();
+        $('#recordTime').textContent = '正在匹配曲库…';
+      } else watchdog();
+      // A slow request keeps only the newest pending window.
+      pending = data;
+      query();
+    };
+    await context.resume();
+    if (!active()) {
+      halt();
+      return;
+    }
+    $('#recordTime').textContent = continuous ? '持续识别中…' : '聆听中 · ' + seconds + ' 秒';
+    watchdog();
+  } catch (e) {
+    fail(e);
   }
 }
-const recognitionTime = () => ([3, 6, 9].includes(prefs.recognitionSeconds) ? prefs.recognitionSeconds : 6);
+const recognitionTime = () =>
+  [0, 3, 6, 9].includes(prefs.recognitionSeconds) ? prefs.recognitionSeconds : 6;
 actions.recognize = () =>
   modal(
     '听歌识曲',
-    `<div class="welcome">${icon('wave')}<p>采集 ${recognitionTime()} 秒音频，在本机提取指纹后提交网易云匹配。音频不保存。选择系统声音时请勾选共享音频。</p><div class="row">${pill('listen', '麦克风', 'mic', 'mic', 'primary')}${navigator.mediaDevices?.getDisplayMedia ? pill('listen', '系统声音', 'system', 'vol') : ''}</div></div>`,
+    '<div class="welcome">' +
+      icon('wave') +
+      '<p>每 3 秒在本机生成音频指纹并提交网易云匹配。持续识别只保留最近 9 秒音频，结束后释放。共享系统声音时请勾选共享音频。</p>' +
+      selectSetting('recognitionSeconds', '识别时长', recognitionOptions) +
+      '<div class="row">' +
+      pill('listen', '麦克风', 'mic', 'mic', prefs.recognitionSource === 'mic' ? 'primary' : '') +
+      (navigator.mediaDevices?.getDisplayMedia
+        ? pill('listen', '系统声音', 'system', 'vol', prefs.recognitionSource === 'system' ? 'primary' : '')
+        : '') +
+      '</div></div>',
   );
-actions.listen = async (v) => {
-  try {
-    await recognize(v);
-  } catch (e) {
-    modal('未完成识别', `<p>${esc(e.message)}</p>` + pill('recognize', '重试'));
-  }
-};
-
+actions.listen = recognize;
 function selectSetting(k, title, values) {
   return `<label class="setting"><span>${esc(title)}</span><select data-pref="${k}">${Object.entries(values)
     .map(
@@ -787,7 +925,7 @@ const settingsTabs = {
 const settingsHeights = { general: 570, layout: 480, providers: 480, play: 620, files: 620, advanced: 600 };
 async function openSettings(tab = 'general') {
   const token = ++settingsToken;
-  const primary = ['lyrics', 'eq'].includes(tab) ? 'play' : tab;
+  const primary = ['lyrics', 'eq', 'beatnet'].includes(tab) ? 'play' : tab;
   const body = await settingsContent(tab);
   if (token !== settingsToken) return;
   if (tab === 'about') return modal('关于 Kotobuki', body, true);
@@ -802,6 +940,7 @@ async function openSettings(tab = 'general') {
     <div class="settingsActions">
     ${pill('settingTab', '?', 'about')}${pill('restoreDefaults', '恢复默认设置…')}
     <span></span>${pill('closeSettings', '取消')}${pill('closeSettings', '好', '', '', 'primary')}</div>`;
+  if (tab === 'beatnet') updateBeatNetPanel(token);
   if (!preferences.open) preferences.showModal();
   else
     motion.animate($('.settingsScroll', preferences), 'settings-page', [{ opacity: 0 }, { opacity: 1 }], 220);
@@ -814,6 +953,7 @@ actions.restoreDefaults = async () => {
   if (!confirm('恢复播放、歌词和外观偏好？音乐库、账户、历史和下载将保留。')) return;
   const { intro, source, hidden, home, sync, autoUpdate } = prefs;
   prefs = { ...structuredClone(defaults), intro, source, hidden, home, sync, autoUpdate };
+  autoMix.change();
   audio.playbackRate = prefs.speed;
   volume(prefs.volume);
   updateEQ();
@@ -861,8 +1001,6 @@ async function settingsContent(tab) {
       (x) => x.kind === 'audiooutput' && x.deviceId,
     );
     body =
-      selectSetting('mix', '歌曲过渡', { off: '无', fixed: '固定交叉淡化', smart: '节拍估算与变速混音' }) +
-      slider('fade', '淡化时长（秒）', 1, 12) +
       slider('speed', '播放速度', 0.5, 2, 0.05) +
       toggleSetting('similar', '队尾自动播放相似歌曲') +
       toggleSetting('awake', '播放时保持屏幕常亮') +
@@ -873,7 +1011,7 @@ async function settingsContent(tab) {
         still: '模糊封面',
       }) +
       toggleSetting('shrink', '暂停时缩小封面') +
-      toggleSetting('beat', '随低频变化的暗角') +
+      toggleSetting('beat', '节拍暗角') +
       toggleSetting('pauseDevice', '音频设备变化时暂停') +
       (sys != null
         ? `<label class="setting">系统音量<input id="sysvol" type="range" min="0" max="100" value="${Math.round(sys * 100)}"></label>`
@@ -883,8 +1021,42 @@ async function settingsContent(tab) {
             '': '系统默认',
             ...Object.fromEntries(devices.map((x) => [x.deviceId, x.label || x.deviceId.slice(0, 6)])),
           })
-        : '');
+        : '') +
+      '<h3>自动过渡</h3>' +
+      selectSetting('mix', '过渡模式', { off: '关闭', smart: '智能过渡', fixed: '固定交叉淡化' }) +
+      selectSetting('mixBars', '过渡长度', { 4: '4 小节', 8: '8 小节', 16: '16 小节' }) +
+      selectSetting('mixTail', '上一首结束位置', {
+        0: '播放至结尾',
+        2: '提前 2 小节',
+        4: '提前 4 小节',
+        8: '提前 8 小节',
+      }) +
+      toggleSetting('mixTempo', '匹配节奏') +
+      toggleSetting('mixQuiet', '跳过安静开头') +
+      toggleSetting('mixStream', '分析流媒体歌曲') +
+      selectSetting('mixFallback', '无法分析时', {
+        crossfade: '交叉淡化',
+        shortCrossfade: '短交叉淡化',
+        normal: '正常播放',
+      }) +
+      '<small>智能过渡和节拍暗角会读取整首音频，在本机分析。流媒体可能额外消耗流量。</small>' +
+      '<details><summary>更多过渡设置</summary>' +
+      slider('fade', '固定淡化（秒）', 3, 20) +
+      slider('mixPreload', '预载提前量（秒）', 30, 180, 5) +
+      selectSetting('mixCurve', '淡化曲线', { equalPower: '等功率', smooth: '平滑', linear: '线性' }) +
+      slider('mixMaxTempo', '最大节奏调整（%）', 1, 8) +
+      slider('mixConfidence', '最低置信度', 0.2, 0.8, 0.01) +
+      '</details>' +
+      '<div class="setting"><span>BeatNet 节拍分析</span>' +
+      pill('settingTab', '查看详情', 'beatnet') +
+      '</div>';
   }
+  if (tab === 'beatnet')
+    body =
+      '<h3>BeatNet 节拍分析</h3><div id="beatNetPanel"></div><div class="setting">' +
+      pill('analyzeBeats', '重新分析') +
+      pill('settingTab', '返回播放设置', 'play') +
+      '</div>';
   if (tab === 'eq') body = equalizer();
   if (tab === 'lyrics') body = lyricSettings();
   if (tab === 'layout') body = layoutSettings();
@@ -931,6 +1103,8 @@ function settingsChange(e) {
     prefs[pref] =
       el.type === 'checkbox' ? el.checked : typeof defaults[pref] === 'number' ? +el.value : el.value;
     if (el.type === 'range') el.nextElementSibling.textContent = el.value;
+    if (pref === 'mix' && prefs.mix !== 'off') prefs.mixLast = prefs.mix;
+    if (pref.startsWith('mix') || ['beat', 'fade', 'quality'].includes(pref)) autoMix.change();
     if (pref === 'speed') audio.playbackRate = prefs.speed;
     if (pref === 'notifyLyrics' && el.checked) {
       const deny = () => {
@@ -1060,3 +1234,42 @@ actions.notices = async () => {
     true,
   );
 };
+
+actions.analyzeBeats = () => autoMix.analyze();
+function updateBeatNetPanel(token) {
+  const host = $('#beatNetPanel');
+  if (!host || token !== settingsToken) return;
+  const field = (label, value) =>
+    '<div class="setting"><span>' + esc(label) + '</span><b>' + esc(String(value)) + '</b></div>';
+  const t = autoMix.analysis,
+    plan = autoMix.plan;
+  let html = field('当前歌曲', nowTrack()?.name || '—') + field('分析状态', autoMix.status);
+  if (t) {
+    const time = audio.currentTime,
+      i = Math.floor(time * 50);
+    const recent = (a) => Math.max(0, ...a.subarray(Math.max(0, i - 7), i + 1)).toFixed(3);
+    const beat = t.beats.findLastIndex((v) => v <= time),
+      phase = t.beats.indexOf(t.downbeats[0]);
+    const inBar = beat < 0 ? '—' : ((beat - Math.max(0, phase) + 4) % 4) + 1;
+    html +=
+      field('BPM · 置信度', t.bpm.toFixed(1) + ' · ' + (t.confidence * 100).toFixed(1) + '%') +
+      field('节拍 · 重拍', t.beats.length + ' · ' + t.downbeats.length) +
+      field('当前小节拍位 · 播放位置', inBar + ' · ' + fmt(time)) +
+      field('节拍 · 重拍概率（近 160 毫秒）', recent(t.beat) + ' · ' + recent(t.down)) +
+      field('起音 · 暗角强度', (t.onset[i] || 0).toFixed(3) + ' · ' + beatNet.pulse(t, time).toFixed(3)) +
+      field('分析帧', Math.min(i + 1, t.energy.length) + ' / ' + t.energy.length) +
+      field('分析片段 · 全零输出', t.segments + ' · ' + t.stats.zero) +
+      field('非零特征 · 特征总数', t.stats.nonzero + ' · ' + t.stats.count) +
+      field('特征最大值 · 均值', t.stats.max.toFixed(4) + ' · ' + t.stats.mean.toFixed(4));
+  }
+  if (plan)
+    html +=
+      field('过渡起点 · 时长', fmt(plan.start) + ' · ' + plan.seconds.toFixed(2) + ' 秒') +
+      field('下一首切入位置', fmt(plan.at));
+  host.innerHTML =
+    html +
+    field('模型', 'BeatNetBDA · CPU') +
+    field('输入', '1 × 1600 × 272 · 22,050 Hz') +
+    field('输出', '50 帧/秒 · 节拍和重拍');
+  setTimeout(() => updateBeatNetPanel(token), 100);
+}

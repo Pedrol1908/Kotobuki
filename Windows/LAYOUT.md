@@ -1,4 +1,4 @@
-# Kotobuki 0.3.0 桌面布局核对
+# Kotobuki 0.4.0 桌面布局核对
 
 以 [MeloXDesktop 的 0b5ee73 版](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460/MeloXDesktop) 为依据。对照[主页](https://melox.luoxe.cn/mac/home.png)、[播放页](https://melox.luoxe.cn/mac/immersive-player.png)、[歌单](https://melox.luoxe.cn/mac/playlist.png)、[队列](https://melox.luoxe.cn/mac/queue.png)、[歌词侧栏](https://melox.luoxe.cn/mac/lyrics-pane.png)和[账户](https://melox.luoxe.cn/mac/account.png)检查主要位置。官网示例和仓库有出入时取该提交的 Swift 代码及[中文资源](../MeloXLocalization/zh-Hans.lproj/Localizable.strings)，因此侧栏也列出收藏专辑、关注歌手和本地音乐。
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 窗口和左栏 | [主窗口](../MeloXDesktop/App/DesktopMainWindowConfiguration.swift)、[侧栏](../MeloXDesktop/Features/Sidebar/DesktopSidebar.swift) | 常规初始尺寸为 1272 × 600，受屏幕工作区限制。左栏距左、上、下边缘各 8，宽 199。账户固定在底部。 |
 | 主页 | [主页](../MeloXDesktop/Features/Home/DesktopHomeView.swift)、[快捷入口](../MeloXDesktop/Features/Home/DesktopHomeQuickActionsView.swift) | 内容左右各留 52。快捷卡片比例 3∶4，最小宽 200，间隔 20。980 × 592 下第一张从 (259, 201) 开始，三张宽度均为 209。1272 × 600 可见四张。普通媒体卡片最小宽 145，间隔 24。 |
-| 搜索、新发现和广播 | [搜索](../MeloXDesktop/Features/Search/DesktopSearchView.swift)、[发现](../MeloXDesktop/Features/Explore/DesktopDiscoveryView.swift) | 标题栏搜索和音源菜单、居中结果分段控件。新发现先列 12 首新歌，再显示榜单及歌手。广播顶部为横向分类。 |
+| 搜索、新发现和广播 | [搜索](../MeloXDesktop/Features/Search/DesktopSearchView.swift)、[发现](../MeloXDesktop/Features/Explore/DesktopDiscoveryView.swift) | 标题栏搜索和音源菜单、居中结果分段控件。新发现先列 12 首新歌，再显示榜单及歌手。广播顶部为横向分类，下方依次展示编辑推荐和最新节目。 |
 | 歌单 | [详情组件](../MeloXDesktop/Features/Detail) | 980 × 678 下，封面位于 (249, 86)，宽高各 278。右侧信息区间隔 34，下方曲目行高 46。 |
 | 底部播放器 | [播放条参数](../MeloXDesktop/Features/Player/BottomBar/DesktopBottomPlayerMetrics.swift) | 有曲目时在可用内容区居中，最大 700 × 54，底部留 10。悬停或聚焦可展开进度与音量。 |
 | 沉浸播放器 | [分栏计算](../MeloXDesktop/Features/Player/DesktopNowPlayingLayout.swift)、[左侧控件](../MeloXDesktop/Features/Player/DesktopNowPlayingPlayerColumn.swift) | 980 × 592 下封面中心为 (245, 201)，暂停宽 214，播放约 289。左侧下方依次为曲目信息、进度和控制。右栏从窗口中线开始，歌词区域从 y = 88 开始。 |

@@ -3,10 +3,6 @@ let audio = new Audio(),
   ctx,
   eq = [],
   output,
-  analyser,
-  gainNode,
-  fadeOld,
-  transition = false,
   tokenPlay = 0,
   resumeAt = 0,
   playTime = 0,
@@ -25,7 +21,6 @@ let audio = new Audio(),
   previousVol = 0.6,
   skipAfter = 0;
 let channel = new BroadcastChannel('Kotobuki'),
-  rateTimer,
   frame,
   buffering = false;
 const nowTrack = () => queue[current],
@@ -44,11 +39,8 @@ function audioGraph() {
   if (ctx) return;
   ctx = new AudioContext();
   let dest = ctx.destination;
-  analyser = ctx.createAnalyser();
-  analyser.fftSize = 1024;
-  analyser.connect(dest);
   output = ctx.createGain();
-  output.connect(analyser);
+  output.connect(dest);
   output.gain.value = prefs.volume;
   eq = freq.map((f, i) => {
     let node = ctx.createBiquadFilter();
@@ -371,7 +363,7 @@ function volume(n) {
 async function toggle(want = audio.paused) {
   if (!want) {
     audio.pause();
-    fadeOld?.pause();
+    autoMix.pause();
     if (buffering) {
       tokenPlay++;
       buffering = false;
@@ -390,9 +382,11 @@ async function toggle(want = audio.paused) {
   if (loadedId === nowTrack().id && audio.src && !audio.error) {
     await ctx.resume();
     await audio.play();
+    await autoMix.resume();
   } else return play(current, resumeAt);
 }
 function seek(sec) {
+  if (autoMix.active) autoMix.cancel();
   let t = Math.min(Math.max(0, sec), duration() || sec);
   if (!audio.src) {
     if (!nowTrack()) return;
@@ -458,7 +452,12 @@ async function resolveTrack(t) {
 }
 function clean(a) {
   if (!a) return;
+  a.onplay = a.onpause = a.ontimeupdate = a.onended = a.onerror = null;
   a.pause();
+  if (a.deck) {
+    for (const node of [a.deck.chain, ...a.deck.bands, a.deck.level]) node.disconnect();
+    delete a.deck;
+  }
   a.removeAttribute('src');
   a.load();
 }
@@ -513,46 +512,14 @@ function notePlay(t) {
   }
   persist();
 }
-function measureBeat(a) {
-  const bins = new Uint8Array(10),
-    pulses = [];
-  let last = 0,
-    avg = 0;
-  const timer = setInterval(() => {
-    if (a !== audio || a.ended) {
-      clearInterval(timer);
-      return;
-    }
-    if (a.paused) return;
-    analyser.getByteFrequencyData(bins);
-    const bass = (bins[2] + bins[3] + bins[4]) / 3;
-    avg = 0.88 * avg + 0.12 * bass;
-    if (bass > avg * 1.12 && bass > 95 && a.currentTime - last > 0.31) {
-      if (last && a.currentTime - last < 1.05) pulses.push(a.currentTime - last);
-      if (pulses.length > 24) pulses.shift();
-      last = a.currentTime;
-      if (pulses.length >= 5) {
-        let sec = [...pulses].sort((a, b) => a - b)[Math.floor(pulses.length / 2)];
-        a.bpm = 60 / sec;
-      }
-    }
-  }, 45);
-}
-async function play(index, at = 0, fade = 0) {
+async function play(index, at = 0) {
   if (!queue[index]) return;
+  autoMix.cancel();
   const request = ++tokenPlay,
     t = queue[index],
-    old = audio,
-    oldGain = gainNode,
-    former = nowTrack();
+    old = audio;
   buffering = true;
-  if (!fade) {
-    old.pause();
-    if (fadeOld) {
-      clean(fadeOld);
-      fadeOld = null;
-    }
-  }
+  old.pause();
   barState();
   try {
     audioGraph();
@@ -562,11 +529,7 @@ async function play(index, at = 0, fade = 0) {
     const next = new Audio();
     next.preload = 'auto';
     next.src = src.url;
-    const ramp = ctx.createGain();
-    ramp.gain.value = fade ? 0 : 1;
-    ctx.createMediaElementSource(next).connect(ramp).connect(eq[0]);
-    next.playbackRate = prefs.speed;
-    next.preservesPitch = true;
+    autoMix.connect(next, 1);
     if (at > 0) next.currentTime = at;
     if (prefs.sink && ctx.setSinkId) await ctx.setSinkId(prefs.sink).catch(() => {});
     if (request !== tokenPlay) {
@@ -585,116 +548,69 @@ async function play(index, at = 0, fade = 0) {
       clean(next);
       return;
     }
-    reportEnd();
-    playTime = 0;
-    lastTick = performance.now();
-    audio = next;
-    gainNode = ramp;
-    current = index;
-    loadedId = t.id;
-    resumeAt = 0;
-    activeSource = src;
-    if (fade && oldGain && !old.paused) {
-      const length = Math.min(fade, Math.max(0.25, old.duration - old.currentTime));
-      fadeOld = old;
-      oldGain.gain.cancelScheduledValues(ctx.currentTime);
-      oldGain.gain.setTargetAtTime(0, ctx.currentTime, length / 3);
-      ramp.gain.linearRampToValueAtTime(1, ctx.currentTime + length);
-      setTimeout(
-        () => {
-          clean(old);
-          if (fadeOld === old) fadeOld = null;
-        },
-        length * 1000 + 50,
-      );
-      if (prefs.mix === 'smart' && old.bpm) {
-        const tempo = old.bpm;
-        clearTimeout(rateTimer);
-        rateTimer = setTimeout(
-          () => {
-            if (audio !== next || !next.bpm) return;
-            next.playbackRate = prefs.speed * Math.max(0.94, Math.min(1.06, tempo / next.bpm));
-            setTimeout(() => (next.playbackRate = prefs.speed), 3000);
-          },
-          Math.min(length * 600, 3500),
-        );
-      }
-    } else {
-      ramp.gain.value = 1;
-      clean(old);
-      if (fadeOld) clean(fadeOld);
-    }
-    if (src.trial) toast('当前播放的是试听片段');
-    let tried = false;
-    next.ontimeupdate = () => {
-      if (next !== audio || next.paused) return;
-      if (document.hidden) syncLyrics();
-      const n = performance.now();
-      playTime += Math.max(0, Math.min(1, (n - lastTick) / 1000));
-      lastTick = n;
-      const left = duration() - next.currentTime;
-      const f = prefs.mix === 'smart' ? (next.bpm ? Math.min(10, 480 / next.bpm) : 6) : prefs.fade;
-      if (
-        !tried &&
-        !buffering &&
-        prefs.mix !== 'off' &&
-        prefs.loop !== 2 &&
-        queue.length > 1 &&
-        duration() > f * 2 &&
-        left <= f &&
-        left > 0.45 &&
-        (current + 1 < queue.length || prefs.loop === 1)
-      ) {
-        tried = true;
-        transition = true;
-        play((current + 1) % queue.length, 0, f)
-          .catch(problem)
-          .finally(() => {
-            transition = false;
-            if (next === audio && next.ended) step(1, true).catch(problem);
-          });
-      }
-    };
-    next.onended = () => {
-      if (audio === next && !transition && !buffering) step(1, true).catch(problem);
-    };
-    next.onpause = () => {
-      if (audio === next) {
-        barState();
-        persist();
-        syncRoom('PAUSE');
-      }
-    };
-    next.onplay = () => {
-      if (audio === next) {
-        lastTick = performance.now();
-        barState();
-        syncRoom('PLAY');
-      }
-    };
-    next.onerror = () => {
-      if (audio === next && next.src) toast('音频流中断，点击播放重试');
-    };
-    measureBeat(next);
-    notePlay(t);
-    renderBar();
-    renderArt();
-    updatePanel();
-    loadLyrics(t).catch(problem);
-    if (navigator.mediaSession)
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: t.name,
-        artist: artist(t),
-        album: album(t).name || '',
-        artwork: [{ src: new URL(imgUrl(cover(t)), location.href).href }],
-      });
-    syncRoom('GOTO', former?.id);
+    clean(old);
+    activateDeck(next, src, t, index);
   } finally {
     if (request === tokenPlay) {
       buffering = false;
       barState();
+      autoMix.tick();
     }
   }
+}
+function activateDeck(next, src, t, index) {
+  const former = nowTrack();
+  reportEnd();
+  playTime = 0;
+  lastTick = performance.now();
+  audio = next;
+  current = index;
+  loadedId = t.id;
+  resumeAt = 0;
+  activeSource = src;
+  autoMix.primaryChanged();
+  if (src.trial) toast('当前播放的是试听片段');
+  next.ontimeupdate = () => {
+    if (next !== audio || next.paused) return;
+    if (document.hidden) syncLyrics();
+    const n = performance.now();
+    playTime += Math.max(0, Math.min(1, (n - lastTick) / 1000));
+    lastTick = n;
+    autoMix.tick();
+  };
+  next.onended = () => {
+    if (!autoMix.ended(next) && audio === next && !buffering) step(1, true).catch(problem);
+  };
+  next.onpause = () => {
+    if (audio === next) {
+      barState();
+      persist();
+      syncRoom('PAUSE');
+    }
+  };
+  next.onplay = () => {
+    if (audio === next) {
+      lastTick = performance.now();
+      barState();
+      syncRoom('PLAY');
+    }
+  };
+  next.onerror = () => {
+    if (audio === next && next.src) toast('音频流中断，点击播放重试');
+  };
+  notePlay(t);
+  renderBar();
+  renderArt();
+  updatePanel();
+  loadLyrics(t).catch(problem);
+  if (navigator.mediaSession)
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: t.name,
+      artist: artist(t),
+      album: album(t).name || '',
+      artwork: [{ src: new URL(imgUrl(cover(t)), location.href).href }],
+    });
+  syncRoom('GOTO', former?.id);
 }
 function randomize(xs) {
   let a = xs.slice();
@@ -1238,7 +1154,9 @@ function queueHTML() {
     <div class="queueList">${queue.map((t, i) => `<div class="qItem ${i === current ? 'current' : ''}" draggable="true" data-a="queued" data-v="${i}">${img(cover(t), 100)}<div class="title"><b>${esc(t.name)}</b><small>${esc(trackCredit(t))}</small></div>${btn('queueItemMore', 'more', '歌曲操作', i)}</div>`).join('')}</div>`;
 }
 actions.autoMix = () => {
-  prefs.mix = prefs.mix === 'off' ? 'smart' : 'off';
+  if (prefs.mix !== 'off') prefs.mixLast = prefs.mix;
+  prefs.mix = prefs.mix === 'off' ? prefs.mixLast : 'off';
+  autoMix.change();
   persist();
   updatePanel();
 };
@@ -1283,8 +1201,9 @@ function clearQueue() {
   lyrics = [];
   lineIndex = -1;
   resumeAt = 0;
+  autoMix.cancel();
+  autoMix.primaryChanged();
   clean(audio);
-  clean(fadeOld);
   audio = new Audio();
   renderBar();
   renderArt();
@@ -1303,6 +1222,7 @@ Object.assign(actions, {
   mute: () => volume(prefs.volume ? 0 : previousVol),
   repeat: () => {
     prefs.loop = (prefs.loop + 1) % 3;
+    autoMix.change();
     toast(['顺序播放', '列表循环', '单曲循环'][prefs.loop]);
     renderBar();
     persist();

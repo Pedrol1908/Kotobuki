@@ -119,7 +119,18 @@ const defaults = {
   shuffle: false,
   similar: false,
   mix: 'off',
-  fade: 5,
+  mixLast: 'smart',
+  mixBars: 8,
+  mixTail: 4,
+  mixTempo: true,
+  mixQuiet: true,
+  mixStream: true,
+  mixMaxTempo: 5,
+  mixConfidence: 0.42,
+  mixPreload: 90,
+  mixFallback: 'crossfade',
+  mixCurve: 'equalPower',
+  fade: 8,
   eq: Array(10).fill(0),
   sync: false,
   cache: 0,
@@ -138,6 +149,7 @@ const defaults = {
   shrink: true,
   miniLarge: false,
   recognitionSeconds: 6,
+  recognitionSource: 'mic',
   pv: 0,
   pvSpeed: 1,
   pvPower: 1,
@@ -546,6 +558,7 @@ async function boot() {
   tracks = data.tracks;
   const st = data.state || {};
   prefs = { ...structuredClone(defaults), ...st.prefs };
+  prefs.fade = Math.min(20, Math.max(3, prefs.fade));
   for (const s of data.sources || []) registerSource(s);
   if (!Object.hasOwn(sources, prefs.source)) prefs.source = 'netease';
   queue = st.queue || [];

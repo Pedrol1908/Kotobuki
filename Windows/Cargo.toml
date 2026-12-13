@@ -1,6 +1,6 @@
 [package]
 name = "kotobuki"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "MeloX for Windows"
@@ -31,6 +31,8 @@ windows = { version = "0.61", features = [
  "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Media_Audio",
  "Win32_Media_Audio_Endpoints", "Win32_UI_Controls_Dialogs", "Win32_Storage_FileSystem"
 ] }
+rustfft = "6.4"
+half = "2.7"
 
 [profile.release]
 strip = true

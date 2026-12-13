@@ -17,6 +17,8 @@ def file_notice(label, file):
     add(label, Path(file).read_text(encoding='utf-8-sig'))
 
 file_notice('Kotobuki for Windows · based on youshen2/MeloX (GPL-3.0)', '../LICENSE')
+file_notice('BeatNet · original FP16 weights · Windows CPU implementation by Kotobuki with FP32 accumulation',
+            '../MeloXDesktop/Resources/Models/BeatNet/BeatNet-NOTICE.md')
 for path in sorted(Path('licenses/WebView2').glob('*.txt')):
     file_notice('Microsoft WebView2 SDK 1.0.3650.58 · ' + path.name, path)
 for path in sorted(Path('../MeloXDesktop/Resources/AudioFingerprint').glob('*.txt')):

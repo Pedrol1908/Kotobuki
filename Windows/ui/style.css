@@ -1789,9 +1789,16 @@ textarea {
   }
 }
 #vignette {
-  background: radial-gradient(ellipse at center, transparent 28%, #060411cf 100%);
+  /* DesktopNowPlayingRhythmicVignette uses half the screen diagonal. */
+  --pulse: 0;
+  background: radial-gradient(
+    circle farthest-corner at center,
+    transparent 0%,
+    rgb(0 0 0 / calc(0.02 + var(--pulse) * 0.05)) calc(52% - var(--pulse) * 4%),
+    rgb(0 0 0 / calc(0.12 + var(--pulse) * 0.15)) calc(78% - var(--pulse) * 7%),
+    rgb(0 0 0 / calc(0.27 + var(--pulse) * 0.24)) 100%
+  );
   opacity: 0;
-  transition: opacity 0.14s;
 }
 #shell {
   transition:
@@ -3606,4 +3613,26 @@ dialog #toast {
 }
 .setting input[type='range']:not([data-eq])::-webkit-slider-runnable-track {
   background: var(--line);
+}
+
+#episodeFilter {
+  width: min(100%, 320px);
+  margin: 12px 0 0;
+  padding: 6px 10px;
+  border-radius: 7px;
+  color: inherit;
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+#modal img.episodeArt {
+  width: 210px;
+  height: 210px;
+  object-fit: cover;
+  border-radius: 14px;
+  box-shadow: 0 8px 32px #0003;
+}
+#modal .episodeText {
+  white-space: pre-wrap;
+  user-select: text;
+  overflow-wrap: anywhere;
 }

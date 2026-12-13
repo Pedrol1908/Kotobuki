@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod beatnet;
 mod desktop;
 mod library;
 mod net;
@@ -36,13 +37,31 @@ fn start(test: bool) -> Result<()> {
         }
         sources::fixture(&dir, &wav)?;
         let file = dir.join("自检.wav");
-        fs::write(&file, wav)?;
+        fs::write(&file, &wav)?;
         let _ = fs::remove_file(dir.join("error.txt"));
         fs::write(
             file.with_extension("lrc"),
             "[00:00.00]开始\n[00:01.50]切换\n[00:03.00]结束",
         )?;
-        library.scan(vec![file])?;
+        // Two complete model windows to exercise merging, handoff and downbeats.
+        let mut clicks = wav[..44].to_vec();
+        let count = 22050u32 * 64;
+        for (offset, value) in [
+            (4, count * 2 + 36),
+            (24, 22050),
+            (28, 44100),
+            (40, count * 2),
+        ] {
+            clicks[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for i in 0..count {
+            let p = (i % 11025) as i32;
+            let v = (1800 - p).max(0) * 32767 / (if p / 55 % 2 == 1 { 1800 } else { -1800 });
+            clicks.extend((v as i16).to_le_bytes());
+        }
+        let test_track = dir.join("BeatNet-120.wav");
+        fs::write(&test_track, clicks)?;
+        library.scan(vec![file, test_track])?;
     }
     let app = Arc::new(server::App {
         dir: dir.clone(),

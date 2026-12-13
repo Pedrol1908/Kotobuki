@@ -9,7 +9,13 @@ const homeLabels = {
   new: '最近播放',
   tailored: '根据你的喜好为你推荐',
   albums: '新碟上架',
-  podcasts: '精选播客',
+  podcasts: '根据你听过的热门节目推荐',
+  trending: '近期云村热播',
+  regional: '你所在地区最近的热门歌曲',
+  tailoredSongs: '个性化歌曲推荐',
+  radarLists: '你的雷达歌单',
+  roam: '从你喜欢的歌开始漫游',
+  favorites: '根据你喜爱的歌曲推荐',
   chart: '排行榜',
   saved: '我的歌单',
   hot: '热门歌手',
@@ -44,12 +50,25 @@ function simpleSong(s) {
 }
 function program(p) {
   return {
-    ...simpleSong(p.mainSong || p),
+    ...simpleSong(p.mainSong || {}),
+    id: p.mainSong?.id || null,
+    extra: {
+      name: p.name,
+      description: p.description,
+      program: p.id,
+      radioId: p.radio?.id,
+      radioName: p.radio?.name,
+      host: p.dj?.nickname || p.radio?.dj?.nickname,
+      date: p.createTime,
+      plays: p.listenerCount,
+      likes: p.likedCount,
+      comments: p.commentCount,
+    },
     name: p.name,
     program: p.id,
     ar: [{ name: p.radio?.name || p.dj?.nickname || '播客' }],
     al: { picUrl: p.coverUrl || p.radio?.picUrl, name: p.radio?.name },
-    dt: p.duration || p.mainSong?.duration,
+    dt: p.duration || p.mainSong?.dt || p.mainSong?.duration,
   };
 }
 async function details(ids, known = []) {
@@ -161,7 +180,7 @@ function externalSong(t, key) {
 }
 function card(t, kind) {
   let title = t.name || t.title || t.nickname,
-    sub = t.copywriter || t.creator?.nickname || artist(t) || t.updateFrequency || '';
+    sub = t.copywriter || t.creator?.nickname || t.radio?.name || artist(t) || t.updateFrequency || '';
   let key = ref({ kind, t });
   return `<button class="card ${kind === 'artist' ? 'round' : ''}" data-a="card" data-v="${key}" title="${esc(title)}">${img(cover(t))}<b>${esc(title)}</b><small>${esc(sub)}</small></button>`;
 }
@@ -325,46 +344,187 @@ const charts = async () => (await api('toplist')).list;
 const newSongs = async () =>
   (await api('v1/discovery/new/songs', { areaId: prefs.area, total: true }, 'w+')).data;
 const podcastList = async () => (await api('djradio/recommend/v1', {}, 'w+')).djRadios;
-const homeRequests = {
-  lists: [recLists, 'playlist', 'discover'],
-  new: [
-    async () => (historyList.length ? historyList.slice(0, 8) : (await newSongs()).slice(0, 8)),
-    'song',
-    'history',
-  ],
-  tailored: [recLists, 'playlist', 'playlists'],
-  albums: [newAlbums, 'album', 'newAlbums'],
-  podcasts: [podcastList, 'podcast', 'podcasts'],
-  chart: [charts, 'playlist', 'charts'],
-  saved: [async () => accountLists, 'playlist', 'playlists'],
-  hot: [topArtists, 'artist', 'topArtists'],
+// DesktopHomeStore orders the default shelves. Optional personalized shelves
+// follow HomeRecommendationFeed and HomeRecommendationFallbackLoader.
+function feedSlot(block) {
+  const code = String(block.blockCode || '').toUpperCase();
+  const title = String(
+    block.uiElement?.subTitle?.title ||
+      block.uiElement?.mainTitle?.title ||
+      block.creatives?.find((c) => c.uiElement?.mainTitle?.title)?.uiElement.mainTitle.title ||
+      '',
+  ).replace(/\s/g, '');
+  if (code === 'HOMEPAGE_BLOCK_PLAYLIST_RCMD' || title === '推荐歌单') return 'lists';
+  if (title.includes('近期云村热播')) return 'trending';
+  if (code.includes('TOPLIST') || code.includes('RANK') || title === '排行榜') return 'chart';
+  if (code === 'HOMEPAGE_BLOCK_MGC_PLAYLIST' || title.includes('雷达歌单')) return 'radarLists';
+  if (title.includes('最近的热门歌曲')) return 'regional';
+  if (title.includes('从你喜欢的歌开始漫游')) return 'roam';
+  if (title.includes('根据你喜爱的歌曲推荐')) return 'favorites';
+  if (code === 'HOMEPAGE_VOICELIST_RCMD' || title.includes('根据你听过的热门节目推荐')) return 'podcasts';
+  if (title.endsWith('的歌单')) return 'saved';
+  if (title.startsWith('根据') && title.endsWith('为你推荐')) return 'tailoredSongs';
+  if (code === 'HOMEPAGE_BLOCK_STYLE_RCMD') return 'trending';
+}
+function parseHomeFeed(data) {
+  const result = new Map();
+  for (const block of data?.blocks || []) {
+    const slot = feedSlot(block);
+    if (!slot || result.has(slot)) continue;
+    const lists = new Map(),
+      songs = new Map(),
+      programs = new Map();
+    for (const c of block.creatives || [])
+      for (const r of c.resources || []) {
+        const kind = String(r.resourceType || '').toLowerCase(),
+          id = Number(r.resourceId),
+          info = r.resourceExtInfo || {};
+        const name = r.uiElement?.mainTitle?.title || info.songData?.name || info.song?.name || '网易云音乐';
+        const picUrl = r.uiElement?.image?.imageUrl;
+        if (['list', 'playlist'].includes(kind) && id > 0 && !lists.has(id))
+          lists.set(id, {
+            id,
+            name,
+            picUrl,
+            playCount: info.playCount,
+            copywriter: r.uiElement?.subTitle?.title,
+          });
+        const song =
+          info.songData ||
+          info.song ||
+          (kind === 'song' ? { id, name, ar: info.artists || [], al: { name, picUrl } } : null);
+        if (song?.id > 0 && !songs.has(+song.id)) songs.set(+song.id, song);
+        const p = info.djProgram;
+        if (['voice', 'program', 'dj_program'].includes(kind) && p?.id > 0 && !programs.has(+p.id))
+          programs.set(+p.id, p);
+      }
+    for (const [kind, map] of [
+      ['playlist', lists],
+      ['song', songs],
+      ['program', programs],
+    ]) {
+      if (!map.size) continue;
+      result.set(slot, { kind, items: [...map.values()] });
+      break;
+    }
+  }
+  return result;
+}
+async function serverHome() {
+  const d = await api('homepage/block/page', { refresh: false });
+  return parseHomeFeed(d.data);
+}
+const personalizedSongs = async (areaId, limit) =>
+  ((await api('personalized/newsong', { type: 'recommend', limit, areaId }, 'w+')).result || [])
+    .map((e) => e.song)
+    .filter((t) => t?.id > 0);
+const recommendedPrograms = async (limit = 12, offset = 0) =>
+  ((await api('program/recommend/v1', { limit, offset }, 'w+')).programs || []).filter((p) => p.id > 0);
+function homeSource(enabled) {
+  let rec, top, feed, allSongs;
+  const lists = () => (rec ??= recLists());
+  const ranks = () => (top ??= charts());
+  const payload = () => (feed ??= profile ? serverHome().catch(() => new Map()) : Promise.resolve(new Map()));
+  const all = () =>
+    (allSongs ??= api('v1/discovery/new/songs', { areaId: 0, total: true }, 'w+').then((r) => r.data || []));
+  async function get(slot) {
+    if (slot === 'new') {
+      if (historyList.length) return { kind: 'song', items: historyList.slice(0, 8) };
+      const arr = await personalizedSongs(0, 18).catch(() => []);
+      return { kind: 'song', items: (arr.length ? arr : await all()).slice(0, 8) };
+    }
+    if (slot === 'tailored') return { kind: 'playlist', items: await lists() };
+    if (slot === 'albums') return { kind: 'album', items: await newAlbums() };
+    if (slot === 'hot') return { kind: 'artist', items: await topArtists() };
+    const data = await payload();
+    if (data.has(slot)) return data.get(slot);
+    switch (slot) {
+      case 'lists':
+        return { kind: 'playlist', items: await lists() };
+      case 'trending':
+        return { kind: 'song', items: (await all()).slice(0, 12) };
+      case 'regional': {
+        const skip = prefs.area === 0 && enabled.includes('trending') && !data.has('trending') ? 12 : 0;
+        const tracks = prefs.area === 0 ? await all() : await newSongs();
+        return {
+          kind: 'song',
+          items: tracks.slice(skip, skip + 12),
+          title: areas[prefs.area] + '最近的热门歌曲',
+        };
+      }
+      case 'tailoredSongs':
+        return { kind: 'song', items: await personalizedSongs(prefs.area, 12) };
+      case 'chart':
+        return { kind: 'playlist', items: await ranks() };
+      case 'saved':
+        return {
+          kind: 'playlist',
+          items: accountLists.filter((t) => t.creator?.userId === profile?.userId),
+          title: profile?.nickname + '的歌单',
+        };
+      case 'radarLists':
+        return {
+          kind: 'playlist',
+          items: accountLists.filter(
+            (t) => t.creator?.userId !== profile?.userId && t.name?.includes('雷达'),
+          ),
+          title: profile?.nickname + '的雷达歌单',
+        };
+      case 'roam':
+        return { kind: 'song', items: (await api('v1/radio/get', { mode: 'EXPLORE', limit: 12 })).data };
+      case 'favorites': {
+        const songid = liked.values().next().value;
+        return {
+          kind: 'song',
+          items: songid
+            ? (await api('v1/discovery/simiSong', { songid, limit: 12, offset: 0 }, 'w+')).songs
+            : [],
+        };
+      }
+      case 'podcasts':
+        return { kind: 'program', items: await recommendedPrograms() };
+    }
+  }
+  return { get, ranks, payload };
+}
+const homeLinks = {
+  tailored: 'playlists',
+  albums: 'newAlbums',
+  podcasts: 'podcasts',
+  chart: 'charts',
+  saved: 'playlists',
+  hot: 'topArtists',
 };
 function section(title, body, next = '') {
   return `<section class="block"><h2>${esc(title)}${next ? pill('nav', '查看全部', next) : ''}</h2>${body}</section>`;
 }
 views.home = async (_, seq) => {
-  // Both playlist sections and the quick actions use the same response.
-  let playlists, toplists;
-  const homeLists = () => (playlists ??= recLists());
-  const homeCharts = () => (toplists ??= charts());
-  let blocks = prefs.home.filter((k) => homeRequests[k] && (k !== 'saved' || profile));
+  const blocks = prefs.home.filter(
+    (k) =>
+      Object.hasOwn(homeLabels, k) &&
+      k !== 'daily' &&
+      (profile || !['saved', 'radarLists', 'roam', 'favorites'].includes(k)) &&
+      !(k === 'podcasts' && prefs.hidden.includes('podcasts')) &&
+      !(k === 'new' && prefs.hidden.includes('history')),
+  );
+  const source = homeSource(blocks);
   for (const k of blocks) {
-    let [fn, kind] = homeRequests[k];
-    Promise.resolve()
-      .then(fn === recLists ? homeLists : fn === charts ? homeCharts : fn)
-      .then(async (arr) => {
+    source
+      .get(k)
+      .then(async ({ kind, items: arr, title }) => {
         await wait(0);
         if (pageToken !== seq) return;
         const target = $('#block-' + k);
         if (!target) return;
+        if (title) target.closest('section').querySelector('h2').firstChild.nodeValue = title;
         if (!arr?.length) {
-          target.innerHTML = empty();
+          target.closest('section').hidden = true;
           return;
         }
-        if (k === 'lists') {
+        if (k === 'lists' && kind === 'playlist') {
           const artwork = arr.find((t) => t.name?.includes('私人雷达')) || arr[0];
           $('.hero.fm')?.insertAdjacentHTML('afterbegin', img(cover(artwork), 600));
-          if (artwork.name?.includes('雷达'))
+          if (artwork.name?.includes('雷达') && !$('.hero.radar img'))
             $('.hero.radar')?.insertAdjacentHTML('afterbegin', img(cover(artwork), 600));
           const content = arr
             .slice(0, 7)
@@ -374,21 +534,38 @@ views.home = async (_, seq) => {
             )
             .join('');
           target.innerHTML = shelf('<div class="heroes">' + content + '</div>');
-        } else target.innerHTML = shelf(cards(arr.slice(0, 12), kind, true));
+        } else
+          target.innerHTML = shelf(
+            cards(
+              arr.slice(0, k === 'podcasts' ? 8 : 12),
+              k === 'podcasts' && kind === 'program' ? 'homeProgram' : kind,
+              true,
+            ),
+          );
         updateShelf(target.firstElementChild);
       })
       .catch((e) => {
         if (pageToken === seq && $('#block-' + k)) $('#block-' + k).innerHTML = fail(e);
       });
   }
-  if (profile) loadHomeFeed(seq).catch(() => {});
+  if (profile && prefs.home.includes('daily'))
+    source.payload().then((data) => {
+      if (seq !== pageToken) return;
+      const radar = data.get('radarLists');
+      const item = radar?.kind === 'playlist' ? radar.items[0] : null;
+      if (item && cover(item)) {
+        $('.hero.radar img')?.remove();
+        $('.hero.radar')?.insertAdjacentHTML('afterbegin', img(cover(item), 600));
+      }
+    });
   if (prefs.home.includes('daily')) {
     if (cover(nowTrack()))
       setTimeout(() => {
         if (seq === pageToken)
           $('.hero.similar')?.insertAdjacentHTML('afterbegin', img(cover(nowTrack()), 600));
       }, 0);
-    homeCharts()
+    source
+      .ranks()
       .then((list) => {
         const top = list.find((t) => t.name?.includes('热歌榜') || t.id === 3778678);
         if (seq === pageToken && cover(top))
@@ -400,40 +577,10 @@ views.home = async (_, seq) => {
     heading('主页') +
     (prefs.home.includes('daily') ? section('专属精选推荐', heroes()) : '') +
     blocks
-      .map((k) =>
-        section(
-          homeLabels[k],
-          `<div id="block-${k}">${loading}</div>`,
-          ['lists', 'new'].includes(k) ? '' : homeRequests[k][2],
-        ),
-      )
-      .join('') +
-    '<div id="remoteFeed"></div>'
+      .map((k) => section(homeLabels[k], `<div id="block-${k}">${loading}</div>`, homeLinks[k] || ''))
+      .join('')
   );
 };
-async function loadHomeFeed(seq) {
-  let data = (await api('homepage/block/page', { refresh: false })).data;
-  if (seq !== pageToken || !$('#remoteFeed')) return;
-  let rows = [];
-  for (let block of data?.blocks || []) {
-    const title = block.uiElement?.subTitle?.title;
-    const resources = block.creatives?.flatMap((c) => c.resources || []) || [];
-    const items = resources.flatMap((r) => {
-      let x = r.resourceExtInfo,
-        s = x?.songData || x?.song;
-      if (s?.id) return [card(s, 'song')];
-      const t = {
-        id: +r.resourceId,
-        picUrl: r.uiElement?.image?.imageUrl,
-        name: r.uiElement?.mainTitle?.title,
-      };
-      return t.id && t.name && /list/i.test(r.resourceType) ? [card(t, 'playlist')] : [];
-    });
-    if (title && items.length)
-      rows.push(section(title, shelf(`<div class="cards strip">${items.slice(0, 12).join('')}</div>`)));
-  }
-  $('#remoteFeed').innerHTML = rows.join('');
-}
 const areas = { 0: '全部', 7: '华语', 96: '欧美', 16: '日本', 8: '韩国' };
 views.news = async (_, seq) =>
   heading('新歌速递') + tabset(areas, prefs.area, 'area') + songs((await newSongs()).map(simpleSong), seq);
@@ -528,8 +675,11 @@ views.personal = asList('个性化新歌', async () =>
 const fm = async (mode = 'EXPLORE') => (await api('v1/radio/get', { mode, limit: 30 })).data || [];
 views.fm = asList('私人漫游', () => fm(), true);
 views.radar = async (_, seq) => {
-  let arr = (await recLists()) || [];
-  let radar = arr.find((x) => x.name.includes('私人雷达'));
+  const feed = profile ? await serverHome().catch(() => null) : null;
+  const radarBlock = feed?.get('radarLists');
+  let radar = radarBlock?.kind === 'playlist' ? radarBlock.items[0] : null;
+  radar ??= accountLists.find((x) => x.creator?.userId !== profile?.userId && x.name?.includes('雷达'));
+  if (!radar) radar = (await recLists())?.find((x) => x.name?.includes('私人雷达'));
   if (radar) return views.detail({ kind: 'playlist', id: radar.id }, seq);
   let r = await api('search/get', { s: '私人雷达', type: 1000, limit: 24, offset: 0 });
   return (
@@ -616,13 +766,18 @@ views.search = async ({ q = '', type = 1, offset = 0 }, seq) => {
 };
 const programs = (id, offset = 0, asc = false) =>
   api('dj/program/byradio', { radioId: id, limit: 50, offset, asc }, 'w+');
-views.podcasts = async ({ cat = 'recommend', offset = 0 }) => {
+views.podcasts = async ({ cat = 'recommend', offset = 0 }, seq) => {
   let categories = (await api('djradio/category/get', {}, 'w+')).categories || [];
   let tabs = { recommend: '精选播客', personal: '为你推荐', programs: '推荐节目' };
   for (let c of categories) tabs['c' + c.id] = c.name;
   let body;
-  if (cat === 'recommend') body = cards(await podcastList(), 'podcast');
-  else if (cat === 'personal') {
+  if (cat === 'recommend') {
+    const [featured, latest] = await Promise.allSettled([podcastList(), recommendedPrograms()]);
+    const episodes = (latest.value || []).map(program).filter((t) => t.id > 0);
+    body =
+      section('编辑推荐', featured.value ? cards(featured.value, 'podcast') : fail(featured.reason)) +
+      (episodes.length ? section('最新节目', songs(episodes, seq, false)) : '');
+  } else if (cat === 'personal') {
     let d = await api('djradio/personalize/rcmd', { limit: 40 }, 'w+');
     body = cards(d.data || d.djRadios, 'podcast');
   } else if (cat === 'programs')
@@ -641,7 +796,7 @@ views.podcasts = async ({ cat = 'recommend', offset = 0 }) => {
           .join('') +
         '</div>',
     ) +
-    section(tabs[cat], body)
+    (cat === 'recommend' ? body : section(tabs[cat], body))
   );
 };
 Object.assign(actions, {
@@ -674,7 +829,8 @@ Object.assign(actions, {
     if (dialog.open) dialog.close();
     const { kind, t } = cardsData.get(k);
     if (kind === 'song') return playSet([simpleSong(t)]);
-    if (kind === 'program') return showProgram(t);
+    if (kind === 'homeProgram' && t.radio?.id) return go('detail', { kind: 'podcast', id: t.radio.id });
+    if (kind === 'program' || kind === 'homeProgram') return showProgram(t);
     return go('detail', { kind, id: t.id, t });
   },
   select: (v) => {
@@ -734,17 +890,18 @@ views.detail = async ({ kind, id, offset = 0, tab = 'hot', asc = false }, seq) =
     let response = await api('djradio/v2/get', { id }, 'w+');
     item = response.data || response.djRadio;
     let d = await programs(id, offset, asc);
-    list = (d.programs || []).map((p) => ({
-      ...program(p),
-      extra: { name: p.name, description: p.description, program: p.id },
-    }));
+    list = (d.programs || []).map(program).filter((t) => t.id > 0);
+    other =
+      '<input id="episodeFilter" type="search" placeholder="搜索本页节目、播客或简介" aria-label="搜索节目">';
+
     sub = !!item?.subed;
     tools += pill('podSort', asc ? '正序' : '倒序');
-    pageLinks = paging(offset, 50, d.more || offset + list.length < d.count);
+    pageLinks = paging(offset, 50, d.more ?? offset + (d.programs?.length || 0) < d.count);
   }
   if (!item) throw Error('该内容暂不可用');
   if (seq !== pageToken) return '';
   detailData = { kind, id, item, isMine, sub };
+  if (kind === 'podcast') detailData.episodes = list;
   const label = { playlist: '收藏', album: '收藏', artist: '关注', podcast: '订阅' }[kind];
 
   if (['playlist', 'album'].includes(kind)) tools += pill('resourceShare', '分享');
@@ -765,7 +922,7 @@ views.detail = async ({ kind, id, offset = 0, tab = 'hot', asc = false }, seq) =
     <span>${esc(count + plays)}</span>
     ${desc ? `<button class="summary" data-a="description">${esc(desc)}</button>` : ''}
     <div class="collectionButtons">${playButtons}${!isMine ? btn('subscribe', 'favorite', (sub ? '取消' : '') + label, '', sub ? 'on' : '') : ''}${btn('collectionMenu', 'more', '更多操作')}</div></div></div>
-    ${other}<div class="trackDivision"></div>${tracksHTML}${pageLinks}`;
+    ${other}<div class="trackDivision"></div>${kind === 'podcast' ? '<div id="episodes">' + tracksHTML + '</div>' : tracksHTML}${pageLinks}`;
 };
 actions.description = (_, b) => modal(detailData.item.name, '<p>' + esc(b.textContent) + '</p>');
 actions.collectionMenu = (_, b) =>
@@ -779,13 +936,52 @@ actions.collectionMenu = (_, b) =>
       (detailData.tools || '') +
       pill('reload', '刷新'),
   );
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'episodeFilter' || !detailData?.episodes) return;
+  const q = e.target.value.trim().toLocaleLowerCase();
+  const filtered = detailData.episodes.filter((t) =>
+    [t.name, t.extra.radioName, t.extra.description].some((v) => v?.toLocaleLowerCase().includes(q)),
+  );
+  selected.clear();
+  $('#episodes').innerHTML = songs(filtered, pageToken, false);
+  markPlaying();
+});
 function showProgram(t) {
-  const song = t.mainSong ? program(t) : t;
+  const song = t.program ? t : program(t),
+    meta = song.extra || {};
+  const field = (label, value) =>
+    value ? '<div class="setting"><span>' + label + '</span><b>' + esc(String(value)) + '</b></div>' : '';
+  const count = (n) => (n > 0 ? Number(n).toLocaleString('zh-CN') : '');
+  const playing = nowTrack()?.id === song.id && !audio.paused;
   modal(
-    t.name,
-    `<p>${esc(t.description || t.extra?.description || artist(t))}</p>${pill('programPlay', '播放节目', ref(song), 'play', 'primary')}`,
+    '节目详情',
+    '<div class="welcome">' +
+      img(cover(song), 420, 'episodeArt') +
+      '<h2>' +
+      esc(song.name) +
+      '</h2>' +
+      (meta.host ? '<small>' + esc(meta.host) + '</small>' : '') +
+      (song.id
+        ? pill('programPlay', playing ? '暂停' : '播放节目', ref(song), playing ? 'pause' : 'play', 'primary')
+        : '<small>该节目暂不可播放</small>') +
+      '</div>' +
+      (meta.radioId
+        ? '<div class="setting"><span>来自</span>' +
+          pill('episodeRadio', meta.radioName || '播客', meta.radioId) +
+          '</div>'
+        : '') +
+      field('发布日期', meta.date ? new Date(meta.date).toLocaleDateString('zh-CN') : '') +
+      field('时长', song.dt ? fmt(dur(song)) : '') +
+      field('播放次数', count(meta.plays)) +
+      field('喜欢', count(meta.likes)) +
+      field('评论', count(meta.comments)) +
+      (meta.description ? '<h3>节目简介</h3><p class="episodeText">' + esc(meta.description) + '</p>' : ''),
   );
 }
+actions.episodeRadio = (id) => {
+  dialog.close();
+  return go('detail', { kind: 'podcast', id: +id });
+};
 views.liked = async (_, seq) => {
   requireLogin();
   return heading('收藏歌曲') + songs(await details([...liked]), seq);
@@ -1060,7 +1256,8 @@ document.addEventListener('contextmenu', (e) => {
 Object.assign(actions, {
   programPlay: (v) => {
     dialog.close();
-    return playSet([cardsData.get(v)]);
+    const song = cardsData.get(v);
+    return nowTrack()?.id === song.id ? toggle() : playSet([song]);
   },
   single: (v) => {
     dialog.close();

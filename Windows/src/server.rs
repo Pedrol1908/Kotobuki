@@ -219,13 +219,24 @@ impl App {
             "host"
         );
         let route = req.url().strip_prefix(base).context("session")?.to_string();
-        if req.method() == &Method::Post && route == "rpc" {
+        if req.method() == &Method::Post && matches!(route.as_str(), "rpc" | "beatnet") {
             ensure!(
                 req.headers()
                     .iter()
                     .any(|h| h.field.equiv("X-Kotobuki") && h.value.as_str() == "1"),
                 "origin"
             );
+            if route == "beatnet" {
+                let len = req.body_length().context("missing PCM size")?;
+                ensure!(
+                    (4..=crate::beatnet::MAX_BYTES).contains(&len) && len.is_multiple_of(4),
+                    "PCM length"
+                );
+                let mut buffer = vec![0; len];
+                req.as_reader().read_exact(&mut buffer)?;
+                let result = crate::beatnet::analyze(&buffer)?;
+                return Ok(bytes(serde_json::to_vec(&result)?, "application/json"));
+            }
             let res = serde_json::from_reader(req.as_reader().take(32 * 1024 * 1024))
                 .map_err(Into::into)
                 .and_then(|v| self.rpc(v));
@@ -252,12 +263,16 @@ impl App {
                 include_bytes!("../licenses/NOTICES.txt"),
                 "text/plain; charset=utf-8",
             ),
+            "recognition-worklet.js" => bytes(include_bytes!("../ui/recognition-worklet.js"), js),
             "motion.js" => bytes(include_bytes!("../ui/motion.js"), js),
             "backdrop.js" => bytes(include_bytes!("../ui/backdrop.js"), js),
             "meshes.bin" => bytes(
                 include_bytes!("../../MeloXDesktop/Features/Player/Background/AppleMusicBackdrop/DesktopAppleMusicPinchMeshes.bin"),
                 "application/octet-stream",
             ),
+            "mix-plan.js" => bytes(include_bytes!("../ui/mix-plan.js"), js),
+            "beatnet.js" => bytes(include_bytes!("../ui/beatnet.js"), js),
+            "automix.js" => bytes(include_bytes!("../ui/automix.js"), js),
             "player.js" => bytes(include_bytes!("../ui/player.js"), js),
             "catalog.js" => bytes(include_bytes!("../ui/catalog.js"), js),
             "social.js" => bytes(include_bytes!("../ui/social.js"), js),

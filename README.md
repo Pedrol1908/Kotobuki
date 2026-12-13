@@ -1,6 +1,6 @@
 # Kotobuki · MeloX for Windows
 
-**[下载 Windows x64 预览版 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.3.0/Kotobuki-Windows-x64.exe)**　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
+**[下载 Windows x64 预览版 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.4.0/Kotobuki-Windows-x64.exe)**　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
 
 Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windows 移植版。基于北京时间 2026 年 12 月 12 日的 [`0b5ee73`](https://github.com/youshen2/MeloX/commit/0b5ee73a9d0adfc4e35620059c90db033efa0460)，保留原始提交历史和 Apple 平台工程。[GitHub fork](https://github.com/Pedrol1908/MeloX) 单独保留上游基线。
 
@@ -11,7 +11,7 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 1. 在 Windows 10/11 x64 上下载并打开 `Kotobuki-Windows-x64.exe`。无需安装 Rust、Node.js 或额外后端。程序未做 Authenticode 签名，请核对下载来源和 SHA-256。缺少运行时的系统可安装 [Microsoft Edge WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/)。
 2. 首次启动按引导设置偏好，可选择「稍后登录」。点击左侧「搜索」试听，或在「本地音乐」导入文件与文件夹。支持标签、封面、内嵌歌词及同名 LRC。移除本地库条目会保留原文件。删除应用下载的曲目会移除对应下载文件。
 3. 开始播放后，点击悬浮播放条的封面进入沉浸播放器。右键歌词可以复制该句。左下账户旁的「…」可打开设置、一起听、听歌识曲和桌面歌词。播放、歌词与均衡器都在「设置 → 播放」。
-4. 账号功能可通过二维码或网易云官方网页登录。同步播放记录和听歌时长需在设置中开启。录音识曲仅在主动选择后采集音频，默认 6 秒，可选 3、6 或 9 秒，在本机生成指纹后请求匹配。
+4. 账号功能可通过二维码或网易云官方网页登录。同步播放记录和听歌时长需在设置中开启。录音识曲仅在主动选择后采集音频，默认 6 秒，可选 3、6、9 秒或持续识别。每 3 秒在本机生成指纹后请求匹配，持续模式只保留最近 9 秒录音。
 
 | 操作 | 快捷键 |
 | --- | --- |
@@ -22,7 +22,14 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 | 歌词、队列、迷你窗口、沉浸窗口 | L、Q、M、F |
 | 搜索、设置、关闭面板 | Ctrl + F、Ctrl + 逗号、Esc |
 
-## 0.3.0 桌面布局
+## 0.4.0 智能过渡与识曲
+
+- 在「设置 → 播放 → 自动过渡」选择智能过渡或固定交叉淡化。智能模式使用上游 BeatNet 原始权重，根据两首歌的节奏、能量、频谱和响度计算切入点。设置页底部可查看节拍分析详情。首次使用默认关闭自动过渡。
+- 启用智能过渡或节拍暗角可能额外读取整首流媒体音频。关闭「分析流媒体歌曲」即可限制流量。文件大小、时长、授权和解码限制请见[音频实现与实测](Windows/AUDIO.md)。
+- 「设置 → 功能」可以添加近期云村热播、地区热门、雷达歌单或喜爱歌曲推荐。广播页显示编辑推荐和最新节目，打开播客可搜索当前页的节目标题、播客名和简介。
+- 在「听歌识曲」选择持续识别，点击麦克风或系统声音后才请求访问。点击「结束识别」或关闭窗口停止采集。
+
+## 桌面布局
 
 本版按上游 Mac 桌面端布局调整窗口、首页、搜索、新发现、广播、歌单、播放器、引导与设置。[布局对照表](Windows/LAYOUT.md)列出参考文件、尺寸、截图与验证方法。
 
@@ -42,7 +49,7 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 
 ## 版本范围
 
-0.3.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、播客列表、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。自动混音使用 Windows 端的节拍估算。Apple Watch、实时活动、灵动岛及 Core ML 等平台能力没有原样迁移。详见 [166 项上游功能对照](Windows/PORTING.md)。
+0.4.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、播客列表、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。BeatNet 已用合成音频验证，尚未与同一曲库在 Mac 上逐曲比较。原始文字 PV 模板、Apple Watch、实时活动和灵动岛等仍有差距。详见 [166 项上游功能对照](Windows/PORTING.md)。
 
 - 设置、播放快照、音乐索引和 WebView2 用户数据位于 `%LOCALAPPDATA%\Kotobuki`。网易云会话使用 Windows DPAPI 按当前用户加密。播放器历史、音乐路径和偏好是本地明文数据。
 - 下载目录为 `%USERPROFILE%\Music\Kotobuki`。只导入信任的音乐源包。外部音源收到使用该音源时的搜索词和相应请求。
@@ -66,4 +73,4 @@ $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
 
 ## 来源与许可
 
-本仓库沿用上游 [GPLv3](LICENSE)。Windows 改动于 2026 年 12 月 13 日加入。原项目的图标、音频指纹、音乐源包和依赖保留各自许可。详见 [Windows 第三方声明](Windows/licenses/NOTICES.txt)、[原版许可说明](README.upstream.md) 与上游资源目录。Windows 文字动效为独立 CSS 实现，未打包原版 PV 模板和 BeatNet Core ML 模型。
+本仓库沿用上游 [GPLv3](LICENSE)。Windows 改动于 2026 年 12 月 13 日加入。原项目的图标、音频指纹、音乐源包和依赖保留各自许可。详见 [Windows 第三方声明](Windows/licenses/NOTICES.txt)、[原版许可说明](README.upstream.md) 与上游资源目录。Windows 文字动效为独立 CSS 实现，未打包原版 PV 模板。BeatNet 权重由 Mojtaba Heydari 按 CC BY 4.0 授权，采用 MeloX 转换的原始 FP16 参数和 Windows 端的 Rust CPU 推理实现。

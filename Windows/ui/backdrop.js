@@ -214,7 +214,6 @@ const backdrop = (() => {
     source = '',
     loaded = '',
     active = false;
-  const spectrum = new Uint8Array(7);
   function resize() {
     if (!immersiveOpen || !renderer) return;
     const scale = Math.min(devicePixelRatio, 960 / Math.max(innerWidth, innerHeight));
@@ -230,7 +229,8 @@ const backdrop = (() => {
     previousTime = undefined;
     active = yes && immersiveOpen && prefs.blur && prefs.backdrop !== 'still' && !motion.reduce.matches;
     root.classList.toggle('flowing', active);
-    if (!active || !prefs.beat) vignette.style.opacity = 0;
+    vignette.style.opacity = prefs.beat && prefs.blur && prefs.backdrop !== 'still' ? 1 : 0;
+    if (!active || !prefs.beat) vignette.style.setProperty('--pulse', '0');
     if (!yes && loaded && renderer) renderer.draw(elapsed, performance.now() + 500);
   }
   async function change(src) {
@@ -295,10 +295,8 @@ const backdrop = (() => {
     }
     previousTime = now;
     if (renderer && loaded) renderer.draw(elapsed, now);
-    if (prefs.beat && analyser) {
-      analyser.getByteFrequencyData(spectrum);
-      vignette.style.opacity = Math.max(0, (spectrum[2] - 85) / 170) * 0.65;
-    }
+    if (prefs.beat)
+      vignette.style.setProperty('--pulse', beatNet.pulse(autoMix.analysis, audio.currentTime).toFixed(4));
   }
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
