@@ -13,7 +13,10 @@ const textPV = (() => {
     active = false;
   let sequence = 0,
     drawing = 0,
-    pendingFrame = null;
+    pendingFrame = null,
+    drawStart = 0,
+    late = 0,
+    pixelRatio = 0;
   const samples = new Map();
   const enabled = () => prefs.pvEngine === 'auto' && !!library[prefs.pv];
   function visible() {
@@ -33,6 +36,7 @@ const textPV = (() => {
     document.body.classList.toggle('pvReady', on);
     if (!on) {
       pendingFrame = null;
+      late = pixelRatio = 0;
     }
     last = -Infinity;
   }
@@ -74,6 +78,11 @@ const textPV = (() => {
       pendingFrame = state;
       return;
     }
+    // Cap pixel density only after repeated late replies. Preserve the logical
+    // layout and the audio clock, restoring full resolution when paused.
+    const full = !pixelRatio || audio.paused || motion.reduce.matches;
+    if (!full) state = { ...state, pixelRatio };
+    drawStart = performance.now();
     drawing = ++sequence;
     viewer.contentWindow.postMessage({ type: 'render', state, serial: drawing }, '*');
   }
@@ -99,6 +108,20 @@ const textPV = (() => {
       redrawLines();
       refreshPVSettings();
     } else if (msg?.type === 'painted' && drawing === msg.serial) {
+      const elapsed = performance.now() - drawStart;
+      if (active && !audio.paused && !motion.reduce.matches) {
+        const budget = 1000 / (library[prefs.pv]?.fps || 30);
+        if (elapsed > budget * 1.7) late = Math.max(0, late) + 1;
+        else if (elapsed < budget * 0.65) late = Math.min(0, late) - 1;
+        else late = 0;
+        if (late >= 2) {
+          pixelRatio = Math.max(0.8, (pixelRatio || devicePixelRatio) * 0.78);
+          late = 0;
+        } else if (pixelRatio && late <= -90) {
+          pixelRatio = pixelRatio * 1.2 < devicePixelRatio ? pixelRatio * 1.2 : 0;
+          late = 0;
+        }
+      } else late = pixelRatio = 0;
       drawing = 0;
       const state = pendingFrame;
       pendingFrame = null;
@@ -180,6 +203,9 @@ const textPV = (() => {
     visible,
     get library() {
       return library;
+    },
+    get scaled() {
+      return active && pixelRatio > 0;
     },
     get active() {
       return active;

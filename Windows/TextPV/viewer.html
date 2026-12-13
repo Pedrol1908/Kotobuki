@@ -34,7 +34,7 @@ const templates=/*CATALOG*/;
 const canvas=document.querySelector('canvas'),$=id=>document.getElementById(id);
 const library=templates.map(({title,detail,speed,fps,style})=>({title,detail,speed,fps,style}));
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
-let frame;
+let frame,readback;
 function render(state){
   if(!templates[state?.style]||typeof state.text!=='string')return;
   frame=state;
@@ -51,7 +51,13 @@ if(parent!==window){
       if(e.data.serial)parent.postMessage({type:'painted',serial:e.data.serial},'*');
       if(probe){
         const {width:w,height:h}=canvas;
-        const c=canvas.getContext('2d');
+        // Readbacks on the live WebView canvas can force subsequent playback
+        // into software rasterization. Keep test reads on a separate surface.
+        readback??=document.createElement('canvas');
+        if(readback.width!==w)readback.width=w;
+        if(readback.height!==h)readback.height=h;
+        const c=readback.getContext('2d',{willReadFrequently:true,alpha:false});
+        c.drawImage(canvas,0,0);
         const pixels=c.getImageData(0,0,w,h).data;
         const colors=new Set();
         let hash=2166136261;

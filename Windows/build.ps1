@@ -29,7 +29,7 @@ try {
     Copy-Item -LiteralPath $src -Destination $exe -Force
     if ($SelfTest) {
         $process = Start-Process -FilePath $exe -ArgumentList '--self-test' -PassThru -WindowStyle Hidden
-        if (-not $process.WaitForExit(115000)) { throw 'WebView2 integration test timed out' }
+        if (-not $process.WaitForExit(165000)) { throw 'WebView2 integration test timed out' }
         $report = Join-Path $env:TEMP 'Kotobuki-Smoke\results.json'
         if ($process.ExitCode -ne 0) { throw "Playback tests failed, see $report" }
         $summary = Get-Content -LiteralPath $report -Encoding UTF8 -Raw | ConvertFrom-Json

@@ -1657,57 +1657,22 @@ textarea {
 #eq input::-webkit-slider-runnable-track {
   height: auto;
 }
-.comment,
-.contact {
+.comment {
   display: flex;
   gap: 13px;
   padding: 14px 6px;
   border-bottom: 1px solid var(--line);
 }
-.contact {
-  cursor: pointer;
-  align-items: center;
-}
-.comment img,
-.contact img {
+.comment img {
   width: 40px;
   height: 40px;
 }
-.comment small,
-.bubble small {
+.comment small {
   display: block;
 }
 .comment .pill {
   font-size: 12px;
   padding: 4px 10px;
-}
-.bubble {
-  margin: 15px 0;
-}
-.bubble p {
-  display: inline-block;
-  margin-top: 7px;
-  padding: 10px 15px;
-  max-width: 76%;
-  background: var(--hover);
-  border-radius: 12px;
-  text-align: left;
-}
-.mine {
-  text-align: right;
-}
-.mine p {
-  background: var(--soft);
-}
-.compose {
-  position: sticky;
-  bottom: 103px;
-  background: var(--bg);
-  padding: 10px 0;
-}
-.compose textarea {
-  background: var(--surface);
-  margin: 0;
 }
 #immersive {
   position: fixed;
@@ -3824,4 +3789,634 @@ dialog #toast {
   white-space: pre-wrap;
   user-select: text;
   overflow-wrap: anywhere;
+}
+
+.line.pressing {
+  scale: 0.975;
+  transition: scale 0.18s ease;
+}
+.excerpt {
+  display: flex;
+  flex-direction: column;
+  height: min(610px, calc(82vh - 116px));
+}
+.excerptSong {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0 12px;
+}
+.excerptSong > img {
+  width: 52px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.excerptSong > div {
+  min-width: 0;
+  flex: 1;
+}
+.excerptSong b,
+.excerptSong small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.excerptSong b {
+  font-size: 16px;
+}
+.excerpt small {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.excerptCount {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line);
+  padding: 4px 0 14px;
+}
+.excerptCount b {
+  font-size: 19px;
+}
+.excerptLines {
+  overflow: auto;
+  padding: 16px 0;
+  flex: 1;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.excerptLines button {
+  width: 100%;
+  padding: 15px 18px;
+  text-align: left;
+  font-size: 20px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  border-radius: 16px;
+}
+.excerptLines button:hover {
+  background: var(--hover);
+}
+.excerptLines button:disabled,
+.excerptButtons button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.excerptLines button[aria-pressed='true'] {
+  background: #007aff33;
+}
+.excerptLines button[data-position='first'] {
+  border-radius: 16px 16px 0 0;
+}
+.excerptLines button[data-position='last'] {
+  border-radius: 0 0 16px 16px;
+}
+.excerptLines button[data-position='middle'] {
+  border-radius: 0;
+}
+.excerptButtons {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.excerptButtons .pill {
+  height: 38px;
+}
+.excerptButtons .primary {
+  flex: 1;
+  background: #0672df;
+}
+
+.transfer,
+.transferHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.transferHead {
+  font-size: 16px;
+}
+.transferHead span,
+.transfer > div {
+  flex: 1;
+  min-width: 0;
+}
+.transfer > img {
+  width: 42px;
+  height: 42px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.transfer b,
+.transfer small {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.transfer small {
+  margin: 3px 0;
+  color: var(--muted);
+}
+.transfer progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--red);
+}
+.downloadStats {
+  margin: 24px 0 12px;
+}
+
+/* DesktopListenTogetherView uses a fixed square sheet and a scrollable body. */
+dialog.roomSheet {
+  width: min(620px, 95vw);
+  height: min(620px, 96vh);
+  max-height: 96vh;
+  overflow: hidden;
+}
+.roomSheet #modal {
+  height: 100%;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.roomSheet .modalHead {
+  padding: 26px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+}
+.roomSheet .modalHead h2 {
+  font-size: 28px;
+  line-height: 34px;
+  margin: 0 auto 0 0;
+}
+.roomSheet .pill,
+.roomSheet [data-a='refreshRoom'] {
+  background: var(--hover);
+  border-radius: 7px;
+  font-size: 13px;
+  padding: 5px 13px;
+  min-height: 27px;
+  line-height: 1.3;
+}
+.roomSheet .pill.primary {
+  background: var(--red);
+  color: #fff;
+}
+.roomSheet button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.roomSheet button:not(:disabled):hover {
+  filter: brightness(0.95);
+}
+#roomProgress {
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--muted);
+  width: 17px;
+  height: 17px;
+  animation: spin 0.8s linear infinite;
+}
+#roomBody {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.roomIntro,
+.roomLogin,
+.roomEntry,
+.roomLive,
+.roomMembers {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.roomIntro {
+  gap: 24px;
+  padding: 38px min(48px, 5vw) 36px;
+  text-align: center;
+}
+.roomIntro > .i {
+  width: 56px;
+  height: 56px;
+  color: var(--red);
+  align-self: center;
+}
+.roomIntro h3 {
+  font-size: 22px;
+  line-height: 1.25;
+  margin: 0 0 8px;
+}
+.roomIntro span,
+.roomIntro small,
+.roomLive small,
+.roomTrack span {
+  color: var(--muted);
+}
+.roomIntro [data-a='newRoom'] {
+  width: 100%;
+  font-size: 15px;
+  padding: 9px;
+}
+.roomEntry {
+  padding: 18px;
+  gap: 10px;
+  text-align: left;
+  background: var(--hover);
+  border-radius: 14px;
+}
+.roomEntry button,
+.roomLogin button {
+  align-self: flex-start;
+}
+.roomEntry textarea {
+  resize: vertical;
+  min-height: 52px;
+  max-height: 94px;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font: inherit;
+  line-height: 20px;
+  color: var(--fg);
+  user-select: text;
+}
+.roomLogin {
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+.roomLogin > .i {
+  width: 40px;
+  height: 40px;
+  color: var(--muted);
+}
+.roomLogin button {
+  align-self: center;
+}
+.roomLive {
+  padding: 28px;
+  gap: 22px;
+}
+.roomState,
+.roomTrack,
+.roomMember {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.roomState > .i {
+  color: #27ad59;
+  width: 19px;
+  height: 19px;
+}
+.roomState.reconnecting > .i {
+  color: #ed9528;
+}
+.roomState button {
+  margin-left: auto;
+}
+.roomLive small {
+  display: block;
+  font-size: 11px;
+}
+.roomTrack {
+  background: var(--hover);
+  border-radius: 14px;
+  padding: 16px;
+  gap: 14px;
+}
+.roomTrack img {
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.roomTrack b {
+  display: block;
+  font-size: 17px;
+  line-height: 1.3;
+  margin: 4px 0;
+}
+.roomMembers {
+  gap: 12px;
+}
+.roomMember {
+  gap: 10px;
+}
+.roomMember img {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+}
+.roomMember strong {
+  padding: 3px 7px;
+  background: var(--soft);
+  color: var(--red);
+  border-radius: 50px;
+  font-size: 11px;
+}
+.roomLive [data-a='endRoom'] {
+  color: var(--red);
+}
+
+main:has(#mail) {
+  mask-image: none;
+}
+#page:has(#mail) {
+  height: 100%;
+  padding: 0 0 94px;
+  display: flex;
+  flex-direction: column;
+}
+.mailTitle,
+.dmHeader,
+.dmListTitle,
+.dmInput,
+.dmName > span {
+  display: flex;
+  align-items: center;
+}
+.mailTitle {
+  padding: 0 20px 0 60px;
+  gap: 8px;
+  min-height: 52px;
+  border-bottom: 1px solid var(--line);
+}
+.mailTitle b {
+  margin-right: auto;
+  font-size: 16px;
+}
+#messageTools {
+  position: absolute;
+  right: 20px;
+  display: flex;
+  gap: 8px;
+}
+.full #messageTools,
+.compact #messageTools {
+  display: none;
+}
+#mail {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.dmList,
+.dmPane,
+.dmName,
+.dmHistory,
+.dmBubble,
+.dmEmpty {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.dmList {
+  width: clamp(270px, var(--dm-width), min(410px, 100% - 300px));
+  flex-shrink: 0;
+}
+.dmDivider {
+  position: relative;
+  flex: 0 0 1px;
+  background: var(--line);
+  cursor: col-resize;
+  touch-action: none;
+}
+.dmDivider:after {
+  content: '';
+  position: absolute;
+  inset: 0 -3px;
+  z-index: 1;
+}
+.dmDivider:hover,
+.dmDivider:focus-visible {
+  background: var(--red);
+}
+.dmPane,
+.dmName,
+.dmHistory,
+.dmEmpty {
+  flex: 1;
+}
+.dmHeader,
+.dmListTitle {
+  border-bottom: 1px solid var(--line);
+  height: 64px;
+  flex-shrink: 0;
+  padding: 0 18px;
+  gap: 10px;
+}
+.dmListTitle {
+  justify-content: space-between;
+  color: var(--muted);
+}
+.dmListTitle b {
+  font-size: 17px;
+  color: var(--fg);
+}
+.dmRows,
+.dmPeople {
+  padding: 7px 10px;
+  overflow-y: auto;
+}
+.dmRow,
+.dmPeople button,
+.dmResource {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 11px;
+  padding: 7px 9px;
+}
+.dmRow.chosen {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+#mail img,
+.dmPeople img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 50%;
+}
+#mail .dmHeader img,
+.dmPeople img {
+  width: 38px;
+  height: 38px;
+}
+.dmName {
+  gap: 3px;
+}
+.dmName > span {
+  gap: 6px;
+  justify-content: space-between;
+}
+.dmName b,
+.dmName small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dmName small,
+#mail time,
+.dmEmpty {
+  color: var(--muted);
+}
+#mail time {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.dmRow em {
+  padding: 2px 6px;
+  line-height: 14px;
+  font-style: normal;
+  background: var(--red);
+  color: white;
+  font-weight: 600;
+  border-radius: 20px;
+  font-size: 11px;
+}
+.dmHistory {
+  overflow-y: auto;
+  gap: 12px;
+  padding: 20px;
+  overflow-anchor: none;
+}
+.dmHistory > .pill {
+  align-self: center;
+}
+.dmBubble {
+  border-radius: 13px;
+  gap: 4px;
+  background: color-mix(in srgb, var(--muted) 11%, transparent);
+  padding: 9px 12px;
+  max-width: calc(100% - min(90px, 18%));
+  align-self: flex-start;
+  flex-shrink: 0;
+}
+.dmBubble > div {
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dmBubble.outgoing {
+  background: color-mix(in srgb, var(--red) 18%, transparent);
+  align-self: flex-end;
+}
+.dmBubble.outgoing time {
+  align-self: flex-end;
+}
+.dmResource {
+  padding: 0;
+  gap: 9px;
+  min-width: 0;
+}
+#mail .dmResource img {
+  border-radius: 6px;
+}
+.dmEmpty {
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 24px;
+}
+.dmEmpty h3 {
+  color: var(--fg);
+  font-size: 20px;
+}
+.dmEmpty .i {
+  width: 48px;
+  height: 48px;
+}
+.dmInput {
+  align-items: flex-end;
+  padding: 14px;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+}
+.dmInput textarea {
+  min-height: 40px;
+  background: var(--hover);
+  padding: 10px;
+  line-height: 20px;
+  border-radius: 10px;
+  min-width: 0;
+  flex: 1;
+  resize: none;
+}
+.dmInput button {
+  background: var(--red);
+  color: white;
+  border-radius: 50%;
+  margin-bottom: 3px;
+}
+.dmInput button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.dmHeader button {
+  display: none;
+}
+@container (max-width:560px) {
+  #mail:not(.hasThread) .dmPane,
+  #mail.hasThread .dmList,
+  .dmDivider {
+    display: none;
+  }
+  .dmList {
+    width: 100%;
+  }
+  .dmHeader button {
+    display: inline-flex;
+  }
+}
+dialog.messageSheet {
+  width: min(480px, 94vw);
+  height: min(600px, 96vh);
+  max-height: 96vh;
+  overflow: hidden;
+}
+.messageSheet #modal {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+}
+.messageSheet .modalHead {
+  padding: 20px;
+  margin: 0;
+}
+.messageSheet .modalHead h2 {
+  font-size: 17px;
+}
+.messageSheet .modalHead button {
+  font-size: 13px;
+  border-radius: 7px;
+  padding: 4px 12px;
+}
+#dmFind {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 8px;
+  margin: 0 20px 12px;
+  flex-shrink: 0;
+}
+.dmPeople {
+  flex: 1;
+  padding: 0 10px 10px;
+}
+
+.roomSheet [data-a='refreshRoom'] .i {
+  margin: 0;
 }

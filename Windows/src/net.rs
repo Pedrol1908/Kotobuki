@@ -67,8 +67,10 @@ fn secret(data: &[u8], protect: bool) -> Result<Vec<u8>> {
 }
 pub fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     let stage = path.with_extension(format!("{}.tmp", rand::random::<u64>()));
-    fs::write(&stage, bytes)?;
-    fs::rename(stage, path)?;
+    if let Err(err) = fs::write(&stage, bytes).and_then(|()| fs::rename(&stage, path)) {
+        let _ = fs::remove_file(&stage);
+        return Err(err.into());
+    }
     Ok(())
 }
 fn cookie(jar: &Jar) -> String {
@@ -122,6 +124,17 @@ fn weapi(data: &V, key: &str) -> Result<(String, String)> {
     let first = pass(&data.to_string(), b"0CoJUm6Qyw8W8jud")?;
     Ok((pass(&first, key.as_bytes())?, format!("{k:0256x}")))
 }
+// A numeric room ID can exceed JavaScript's integer precision. Keep it
+// lossless when passing API responses through the WebView JSON bridge.
+fn preserve_room_id(mut v: V) -> V {
+    if let Some(id) = v.pointer_mut("/data/roomInfo/roomId") {
+        if id.is_number() {
+            *id = V::String(id.to_string());
+        }
+    }
+    v
+}
+
 pub fn allowed(path: &str) -> bool {
     if path == "/api/artist/list" {
         return true;
@@ -191,6 +204,7 @@ pub fn json_body(r: ureq::Response) -> Result<V> {
     r.into_reader()
         .take(24 * 1024 * 1024)
         .read_to_end(&mut buf)?;
+    ensure!(!buf.is_empty(), "音乐服务返回空响应");
     serde_json::from_slice(&buf).context("音乐服务没有返回有效数据")
 }
 impl Net {
@@ -289,10 +303,18 @@ impl Net {
         ensure!(allowed(path) && body.is_object(), "未知接口");
         let web = mode.starts_with('w');
         let first = self.send(path, body.clone(), web, mode == "log");
-        match first {
+        let response = match first {
+            Err(e) if mode == "w-empty" && e.to_string() == "音乐服务返回空响应" => {
+                self.send(path, body, false, false)
+            }
             Err(_) if mode.ends_with('+') => self.send(path, body, !web, false),
             other => other,
-        }
+        }?;
+        Ok(if path.starts_with("/api/listen/together/") {
+            preserve_room_id(response)
+        } else {
+            response
+        })
     }
     fn send(&self, path: &str, mut data: V, web: bool, log: bool) -> Result<V> {
         let mut jar = self.auth.lock().unwrap().clone();
@@ -468,6 +490,25 @@ mod tests {
         ] {
             assert!(media_url(bad).is_err())
         }
+    }
+    #[test]
+    fn listen_together_routes_and_room_id() {
+        for route in [
+            "room/create",
+            "room/check",
+            "status/get",
+            "play/invitation/accept",
+            "end/v2",
+            "heartbeat",
+            "sync/playlist/get",
+            "play/command/report",
+            "sync/list/command/report",
+        ] {
+            assert!(allowed(&format!("/api/listen/together/{route}")), "{route}");
+        }
+        let payload = json!({"code":200,"data":{"roomInfo":{"roomId":987654321987654321u64}}});
+        let result = preserve_room_id(payload);
+        assert_eq!(result["data"]["roomInfo"]["roomId"], "987654321987654321");
     }
     #[test]
     fn storage_is_user_bound() {

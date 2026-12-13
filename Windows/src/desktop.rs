@@ -617,7 +617,8 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                         | "playing-home" | "onboarding" | "settings" | "light" | "large-player"
                         | "beatnet" | "podcasts" | "episode" | "discovery" | "mini-art"
                         | "mini-queue" | "mini-lyrics" | "pv-blue" | "pv-pixel" | "pv-crayon"
-                        | "eva" | "eva-latin" | "skyline"
+                        | "eva" | "excerpt" | "downloads" | "messages" | "contacts"
+                        | "together" | "room" | "eva-latin" | "skyline"
                             if kind == Kind::Test =>
                         {
                             if let Some(sender) = sender {
@@ -832,7 +833,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                         })),
                     )?;
                 }
-                if kind == Kind::Test && start.elapsed() > Duration::from_secs(100) {
+                if kind == Kind::Test && start.elapsed() > Duration::from_secs(150) {
                     let _ = DestroyWindow(hwnd);
                 }
             }

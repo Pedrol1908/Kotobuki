@@ -105,12 +105,23 @@ impl App {
             "list" => Ok(self.library.list()),
             "scan" => self.library.scan(desktop::pick(p["folder"] == true)?),
             "remove" => self.library.remove(key),
-            "download" => self
-                .library
-                .download(net, p["track"].clone(), arg(&p, "level")),
-            "upload" => self.library.upload(net, key),
+            "prepareDownload" => self.library.prepare_download(key),
+            "download" if self.test => self.library.sample_download(
+                p["track"].clone(),
+                arg(&p, "level"),
+                arg(&p, "request"),
+                &self.dir.join("自检.wav"),
+            ),
+            "download" => self.library.download(
+                net,
+                p["track"].clone(),
+                arg(&p, "level"),
+                arg(&p, "request"),
+            ),
+            "repairDownloads" => self.library.repair_downloads(),
+            "upload" if !self.test => self.library.upload(net, key),
             "jobs" => Ok(self.library.jobs()),
-            "cancel" => self.library.cancel(key),
+            "cancel" => Ok(json!(self.library.cancel(key, arg(&p, "request")))),
             "volume" => Ok(json!(desktop::volume(p["value"].as_f64())?)),
             "open" => {
                 let dest = match key {
@@ -272,12 +283,20 @@ impl App {
                 "text/plain; charset=utf-8",
             ),
             "recognition-worklet.js" => bytes(include_bytes!("../ui/recognition-worklet.js"), js),
+            "lyric-share.js" => bytes(include_bytes!("../ui/lyric-share.js"), js),
+            "downloads.js" => bytes(include_bytes!("../ui/downloads.js"), js),
             "eva.js" => bytes(include_bytes!("../ui/eva.js"), js),
             "lyric-stage.js" => bytes(include_bytes!("../ui/lyric-stage.js"), js),
-            "source-han-serif.otf" => bytes(&include_bytes!("../../MeloX/Resources/Fonts/SourceHanSerifCN-Heavy.otf")[..],"font/otf"),
+            "source-han-serif.otf" => bytes(
+                &include_bytes!("../../MeloX/Resources/Fonts/SourceHanSerifCN-Heavy.otf")[..],
+                "font/otf",
+            ),
             "pv-host.js" => bytes(include_bytes!("../ui/pv-host.js"), js),
             "pv-viewer" => {
-                ensure!(req.headers().iter().any(|h|h.field.equiv("Sec-Fetch-Dest") && h.value.as_str()=="iframe"),"frame only");
+                ensure!(
+                    req.headers().iter().any(|h| h.field.equiv("Sec-Fetch-Dest") && h.value.as_str() == "iframe"),
+                    "frame only"
+                );
                 bytes(crate::pv::load(&self.dir).context("missing viewer")?, "text/html; charset=utf-8")
             }
             "motion.js" => bytes(include_bytes!("../ui/motion.js"), js),
@@ -291,6 +310,8 @@ impl App {
             "automix.js" => bytes(include_bytes!("../ui/automix.js"), js),
             "player.js" => bytes(include_bytes!("../ui/player.js"), js),
             "catalog.js" => bytes(include_bytes!("../ui/catalog.js"), js),
+            "together.js" => bytes(include_bytes!("../ui/together.js"), js),
+            "messages.js" => bytes(include_bytes!("../ui/messages.js"), js),
             "social.js" => bytes(include_bytes!("../ui/social.js"), js),
             "test.js" if self.test => bytes(include_bytes!("../tests/smoke.js"), js),
             "logo.png" => bytes(

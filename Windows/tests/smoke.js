@@ -293,8 +293,14 @@
         await until(() => lyrics.length > 0 && audio.currentTime > 0.05);
         await toggle(false);
         full(true);
-        await frames(400, () => samples.push(player.getBoundingClientRect().top));
+        let meshDuringSlide = false;
+        await frames(400, () => {
+          const top = player.getBoundingClientRect().top;
+          if (top > 1 && $('#backdrop').dataset.renderer === 'mesh') meshDuringSlide = true;
+          samples.push(top);
+        });
         metrics.openPositions = new Set(samples.map((x) => Math.round(x))).size;
+        assert(!meshDuringSlide, '首次展开避免提前切换至 WebGL 画布');
         assert(!player.hidden && (reduced || metrics.openPositions >= 3), '播放器自底部连续展开');
         await wait(340);
         assert(Math.abs(player.getBoundingClientRect().top) < 1, '播放器展开到位');
@@ -607,9 +613,11 @@
           '返回画布恢复当前歌词与辅助功能文本',
         );
         seek(0.12);
+        await until(() => !audio.seeking && audio.readyState >= 3);
         const count = textPV.serial;
         await toggle(true);
         await wait(430);
+        results.playedMs = Math.round((audio.currentTime - 0.12) * 1000);
         await toggle(false);
         results.playingRequests = textPV.serial - count;
         assert(
@@ -704,10 +712,10 @@
         assert(near(audio.currentTime, 0.4, 0.01), '关闭歌词定位后双击不跳转');
         prefs.tapSeek = true;
         $('.evaFooter').dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true }));
-        await wait(200);
+        await until(() => !audio.seeking && $$('.evaSheet').length === 1);
         assert(
           near(audio.currentTime, 1, 0.01) &&
-            $('.evaSheet').dataset.family === 'latin' &&
+            $('.evaSheet:not([inert])').dataset.family === 'latin' &&
             +$('#largePosition').value === 2500 &&
             +$('#position').value === 2500,
           '双击页脚定位下一句并同步两个暂停进度条',
@@ -1113,6 +1121,26 @@
         $('.episodeArt', dialog) && $('[data-a=programPlay]', dialog) && dialog.textContent.includes('时长'),
         '节目封面、时长和播放入口',
       );
+      await group('公开播客解码', async () => {
+        const savedQuality = prefs.quality;
+        try {
+          prefs.quality = 'standard';
+          let played = false;
+          for (const item of initial.slice(0, 3)) {
+            try {
+              await actions.programPlay(ref(item));
+              await until(() => audio.currentTime > 0.06 && !audio.paused);
+              played = nowTrack()?.program === item.program && activeSource?.url?.startsWith('stream?');
+              if (played) break;
+            } catch {}
+          }
+          assert(played, '播客 mainSong 在线解析、解码并推进播放时间');
+        } finally {
+          await toggle(false);
+          clearQueue();
+          prefs.quality = savedQuality;
+        }
+      });
       dialog.close();
       await go('search', { type: 10, q: 'Beyond' });
       assert($$('.card', page).length > 0, '专辑搜索');
@@ -1324,6 +1352,909 @@
         accountLists = oldLists;
       }
     });
+    await group('分享歌词', async () => {
+      const selection = lyricShare.selection(['星', '👏🏽', '夜'.repeat(148), '风', '雨'.repeat(151)], 0);
+      assert(
+        selection.select(2) &&
+          selection.count === 150 &&
+          selection.lines === 3 &&
+          selection.state(1) === 'middle',
+        '按扩展字素选择连续歌词，换行不计入 150 字',
+      );
+      assert(
+        !selection.select(3) &&
+          selection.state(3) === 'replaceable' &&
+          selection.count === 150 &&
+          selection.state(4) === 'disabled',
+        '超长选段保留原选择，过长单句不可选',
+      );
+      assert(
+        selection.select(3, true) && selection.text === '风' && selection.select(3) && !selection.count,
+        '替换和取消选段',
+      );
+      const oldCopy = copyText;
+      try {
+        const t = tracks.find((t) => t.local && t.dt === 4000);
+        await playSet([t]);
+        await until(() => audio.currentTime > 0.05 && lyrics.length);
+        await toggle(false);
+        lyrics = parseLyric(
+          '[00:00.00]风从海面吹来\n[00:01.00]星光落在你的眼里\n[00:02.00]把梦写进晚风\n[00:03.00]等天亮时再出发',
+        );
+        seek(1.7);
+        full(true);
+        redrawLines();
+        await wait(500);
+        const button = $('#fullLines .active');
+        const pointer = (type, x) =>
+          button.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, pointerId: 2, clientX: x, clientY: 220 }),
+          );
+        pointer('pointerdown', 290);
+        pointer('pointermove', 320);
+        await wait(540);
+        assert(!dialog.open, '拖动取消长按分享');
+        pointer('pointerdown', 290);
+        await until(() => dialog.open && $('.excerptLines'));
+        button.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }));
+        assert(
+          near(audio.currentTime, 1.7, 0.02) && $('.excerptLines [aria-pressed=true]').dataset.row === '1',
+          '长按歌词打开分享且不跳转',
+        );
+        $('.excerptLines [data-row="3"]').click();
+        let copied;
+        copyText = async (v) => {
+          copied = v;
+        };
+        await actions.excerptCopy();
+        assert(
+          copied ===
+            lyrics
+              .slice(1)
+              .map((l) => l.text)
+              .join('\n') && $$('.excerptLines [aria-pressed=true]').length === 3,
+          '多行选段复制保留原行序',
+        );
+        const data = lyricShare.payload({ name: '例曲', id: 71, ar: [{ name: '歌手' }] }, copied);
+        assert(
+          !lyricShare.payload(t, copied).url &&
+            data.title.includes('歌手') &&
+            data.url === 'https://music.163.com/song?id=71',
+          '分享内容含歌曲信息且不暴露本地路径',
+        );
+        await shot('excerpt');
+      } finally {
+        copyText = oldCopy;
+        dialog.close();
+        full(false);
+        clearQueue();
+        await wait(460);
+      }
+    });
+    await group('下载队列与本地管理', async () => {
+      const saved = structuredClone(prefs);
+      const items = ['夜色', '远行', '听海', '雨后', '山风', '落日'].map((name, i) => ({
+        id: 990001 + i,
+        name,
+        dt: 4000,
+        ar: [{ name: '自检音频' }],
+        al: { name: '本机样本' },
+        lyrics: '[00:00.00]开始\n[00:01.50]切换\n[00:03.00]结束',
+      }));
+      const downloaded = () => tracks.filter((t) => items.some((x) => x.id === t.id) && t.download);
+      async function cleanup() {
+        for (const track of (await rpc('list')).filter((t) => t.download && items.some((x) => x.id === t.id)))
+          await rpc('remove', { id: String(track.id) });
+        tracks = await rpc('list');
+      }
+      try {
+        await cleanup();
+        await go('downloads');
+        prefs.download = 'lossless';
+        playingList = items;
+        selected = new Set([0, 1, 2, 3, 4]);
+        actions.bulk();
+        selected.clear();
+        assert(
+          downloadTasks.length === 5 && downloadTasks.filter((x) => x.state === 'active').length === 3,
+          '多选文件按 3 个并发任务排队',
+        );
+        assert(download(items.slice(0, 3)) === 0, '自动忽略在队重复项');
+        await until(() => $$('#jobs progress[value]').length === 3);
+        assert(
+          $$('#jobs .transfer').length === 5 && $('#jobs progress').value > 0,
+          '隔离 WAV 经过真实下载队列并显示字节进度',
+        );
+        const task = downloadTasks.at(-1),
+          queued = downloadTasks[0],
+          old = task.request;
+        await actions.cancel(queued.id);
+        assert(queued.state === 'cancelled', '未开始的下载可单独取消');
+        await actions.cancel(task.id);
+        await until(() => task.state === 'cancelled');
+        actions.retry(task.id);
+        await until(() => task.request && task.request !== old);
+        assert(!(await rpc('cancel', { id: String(task.t.id), request: old })), '取消旧请求不会影响重试任务');
+        $('#toast').hidden = true;
+        await shot('downloads');
+        await until(() => downloaded().length === 4 && task.state === 'done');
+        assert(
+          downloaded().every(
+            (t) => t.byteCount === 64044 && t.level === 'lossless' && t.format === 'wav' && t.downloadedAt,
+          ),
+          '记录实际大小、格式、音质和完成时间',
+        );
+        assert(download([items[0]]) === 0, '已下载的歌曲不会重复入队');
+        prefs.cache = 3;
+        prefs.cacheQuality = 'standard';
+        counts[items[5].id] = 3;
+        notePlay(items[5]);
+        await until(() => downloaded().length === 5);
+        assert(
+          downloaded().find((t) => t.id === items[5].id).level === 'standard',
+          '超过缓存阈值后使用独立缓存音质',
+        );
+        await playSet([downloaded()[0]]);
+        await until(() => audio.currentTime > 0.04 && lyrics.length);
+        assert(
+          activeSource.url.startsWith('file/') && lyrics.length === 3,
+          '从下载索引离线播放并读取同步歌词',
+        );
+        await toggle(false);
+
+        await group('一起听 · 模拟会话与真实音频', async () => {
+          const savedAPI = api,
+            savedConfirm = window.confirm,
+            user = profile;
+          const [a, b, c] = downloaded().sort((x, y) => x.id - y.id),
+            ids = [a.id, b.id, c.id];
+          const info = {
+            roomId: '987654321987654321',
+            creatorId: 18,
+            roomUsers: [
+              { userId: 18, nickname: '小海' },
+              { userId: '42', nickname: '晴音' },
+            ],
+          };
+          const calls = [];
+          let status = { inRoom: false },
+            joinable = true,
+            delayed,
+            hold = false,
+            bad = false,
+            failEnd = false;
+          const playback = {
+            playlist: {
+              playMode: 'RANDOM_LOOP',
+              displayList: { result: ids },
+              randomList: { result: [c.id, '0', b.id, String(b.id), 'x', String(a.id)] },
+              version: [{ userId: 18, version: 1 }],
+            },
+            playCommand: {
+              userId: 18,
+              targetSongId: String(b.id),
+              progress: '1200',
+              serverSeq: 1,
+              playStatus: 'PAUSED',
+              commandType: 'GOTO',
+            },
+          };
+          const replies = (path) => calls.filter((x) => x.path === path);
+          const out = 'play/command/report',
+            snapshot = 'sync/list/command/report',
+            fetchList = 'sync/playlist/get';
+          const link =
+            '加入好友房间 https://st.music.163.com/listen-together/share/?RoomID=' +
+            info.roomId +
+            '&amp;inviterUID=%31%38&songId=' +
+            a.id +
+            ' 一起听歌';
+          const waitIdle = () => until(() => !togetherRoom.busy);
+          try {
+            await resize('tall', 980, 678);
+            Object.assign(prefs, { cache: 0, mix: 'smart', loop: 2, similar: true, sync: false });
+            profile = { userId: 42, nickname: '晴音' };
+            api = async (path, data, mode) => {
+              if (path === 'v3/song/detail') {
+                const wanted = JSON.parse(data.c).map((x) => x.id);
+                if (hold) await new Promise((r) => (delayed = r));
+                return { songs: [a, b, c].filter((t) => wanted.includes(t.id)) };
+              }
+              if (!path.startsWith('listen/together/')) throw Error('模拟请求未覆盖 ' + path);
+              path = path.slice('listen/together/'.length);
+              calls.push({ path, data, mode });
+              const ok = (d) => ({ code: 200, data: d });
+              switch (path) {
+                case 'status/get':
+                  return ok(status);
+                case 'room/check':
+                  return ok({ joinable, status: 'FULL' });
+                case 'room/create':
+                  return ok({ roomInfo: status.roomInfo });
+                case 'play/invitation/accept':
+                  return ok({});
+                case 'sync/playlist/get':
+                  return ok(bad ? null : playback);
+                case 'end/v2':
+                  return ok({ success: !failEnd });
+                case 'heartbeat':
+                case out:
+                case snapshot:
+                  return ok({ result: true });
+                default:
+                  throw Error('模拟房间接口无效 ' + path);
+              }
+            };
+            await playSet([a]);
+            await toggle(false);
+            $('#toast').hidden = true;
+            await actions.search(link);
+            await wait(350);
+            assert(
+              near(rect('dialog[open]').width, 620) &&
+                near(rect('dialog[open]').height, 620) &&
+                hit('[data-a=joinRoom]'),
+              '一起听 620 × 620 窗口和可操作的加入按钮',
+            );
+            assert(
+              $('#inviteUrl').value === link &&
+                !searches.includes(link) &&
+                togetherRoom.parse('roomId=x%2Fy&inviterId=18').roomId === 'x/y',
+              '搜索识别邀请和裸参数，不存进搜索历史',
+            );
+            await shot('together');
+            joinable = false;
+            const rejected = await actions.joinRoom().then(
+              () => false,
+              (e) => e.message.includes('已满'),
+            );
+            assert(rejected && !replies('play/invitation/accept').length, '已满房间不提交邀请接受请求');
+            joinable = true;
+            status = { inRoom: true, roomInfo: { ...info, roomId: 91 } };
+            assert(
+              await actions.joinRoom().then(
+                () => false,
+                () => !togetherRoom.active,
+              ),
+              '拒绝不匹配的房间恢复结果',
+            );
+            status = { inRoom: true, roomInfo: info };
+            const prevCount = counts[b.id] || 0;
+            await actions.joinRoom();
+            await until(
+              () => replies('heartbeat').length >= 2 && !togetherRoom.busy && audio.readyState >= 2,
+            );
+            const accept = replies('play/invitation/accept').at(-1);
+            assert(
+              accept.mode === 'e' &&
+                accept.data.refer === 'inbox_invite' &&
+                accept.data.inviterId === '18' &&
+                accept.data.roomId === info.roomId &&
+                replies('status/get').every((x) => x.mode === 'w+'),
+              '兼容 joinable、inRoom 和缺少 roomInfo 的加入响应',
+            );
+            assert(
+              queue.map((t) => t.id).join() === [c.id, b.id, a.id].join() &&
+                nowTrack().id === b.id &&
+                prefs.loop === 1 &&
+                prefs.mix === 'off' &&
+                !prefs.similar,
+              '远端随机队列去重、保序、暂停自动过渡与连播',
+            );
+            assert(
+              audio.paused &&
+                near(audio.currentTime, 1.2, 0.04) &&
+                (counts[b.id] || 0) === prevCount &&
+                !replies(out).length,
+              '远端暂停切歌无短暂播放、播放计数或指令回传',
+            );
+            assert(
+              $('.roomTrack b').textContent === b.name &&
+                near(rect('.roomTrack img').width, 72) &&
+                near(rect('.roomMember img').height, 40) &&
+                $('.roomMember strong') &&
+                $('[data-a=endRoom]').textContent === '退出房间',
+              '同步歌曲图、房主与成员显示',
+            );
+            assert(
+              new URL(togetherRoom.invitation).searchParams.get('inviterId') === '42',
+              '邀请链接由当前成员生成',
+            );
+            await shot('room');
+            audio.currentTime = 2.25;
+            playback.playlist.playMode = 'SINGLE_LOOP';
+            await togetherRoom.poll();
+            assert(
+              queue.map((t) => t.id).join() === ids.join() &&
+                near(audio.currentTime, 2.25, 0.04) &&
+                prefs.loop === 2,
+              '仅列表或模式变化保留已有进度',
+            );
+            let cmd = playback.playCommand;
+            cmd.serverSeq++;
+            cmd.progress = 2400;
+            await togetherRoom.poll();
+            assert(near(audio.currentTime, 2.25, 0.04), '未超过 350 毫秒的同步误差不跳转');
+            cmd.serverSeq++;
+            cmd.progress = 150;
+            cmd.playStatus = 'PLAYING';
+            await togetherRoom.poll();
+            await until(() => !audio.paused && audio.currentTime > 0.16);
+            assert(
+              audio.currentTime < 1.4 && counts[b.id] === prevCount + 1,
+              '真实音轨从暂停恢复并首次记录播放',
+            );
+            cmd.serverSeq++;
+            cmd.playStatus = null;
+            cmd.commandType = 'PAUSE';
+            await togetherRoom.poll();
+            assert(audio.paused && replies(out).length === 0, '无状态字段时采用暂停指令并抑制回传');
+            bad = true;
+            await togetherRoom.poll(false);
+            await togetherRoom.poll(false);
+            assert($('.roomState.reconnecting'), '连续两次空响应进入重连');
+            bad = false;
+            await togetherRoom.poll();
+            assert(!$('.roomState.reconnecting'), '有效同步后恢复已连接');
+            await wait(1080);
+            seek(0.85);
+            shareQueue();
+            shareQueue();
+            shareQueue();
+            await until(() => replies(snapshot).length >= 1);
+            const sent = JSON.parse(replies(out).at(-1).data.commandInfo),
+              snap = JSON.parse(replies(snapshot)[0].data.playlistParam);
+            assert(
+              sent.commandType === 'PROGRESS' &&
+                sent.progress === 850 &&
+                sent.formerSongId === String(b.id) &&
+                snap.version[0].version > sent.clientSeq &&
+                replies(snapshot).length === 1,
+              '本地定位、递增客户端序号与队列防抖',
+            );
+            cmd.targetSongId = 999999;
+            await togetherRoom.poll();
+            assert(nowTrack().id === b.id && audio.paused, '远端目标不可用时不跳到其他歌曲');
+            hold = true;
+            const pending = togetherRoom.poll();
+            await until(() => !!delayed);
+            leaveRoom();
+            delayed();
+            await pending;
+            hold = false;
+            assert(
+              !togetherRoom.active &&
+                nowTrack().id === b.id &&
+                prefs.mix === 'smart' &&
+                prefs.similar &&
+                prefs.loop === 2,
+              '退出后忽略迟到响应并恢复播放设置',
+            );
+            cmd.targetSongId = b.id;
+            status = { inRoom: true, roomInfo: { ...info, creatorId: 42 } };
+            calls.length = 0;
+            await actions.newRoom();
+            await until(() => replies(fetchList).length && !togetherRoom.busy);
+            const first = JSON.parse(replies(out)[0].data.commandInfo);
+            assert(
+              calls
+                .slice(0, 5)
+                .map((r) => r.path)
+                .join() === ['room/create', snapshot, out, 'heartbeat', fetchList].join() &&
+                first.commandType === 'GOTO' &&
+                first.clientSeq === 2 &&
+                first.playStatus === 'PAUSE' &&
+                $('[data-a=endRoom]').textContent === '结束房间',
+              '建房先发队列、GOTO、心跳再轮询',
+            );
+            window.confirm = () => true;
+            failEnd = true;
+            await actions.endRoom();
+            assert(
+              !togetherRoom.active && $('#toast').textContent.includes('退出请求失败'),
+              '结束请求失败仍停止本机同步并通知用户',
+            );
+            await togetherRoom.restore();
+            await until(() => togetherRoom.active && !togetherRoom.busy);
+            status = { inRoom: false };
+            await togetherRoom.poll();
+            assert(
+              !togetherRoom.active && $('#toast').textContent.includes('已结束'),
+              '恢复已有房间并识别远端结束',
+            );
+          } finally {
+            leaveRoom();
+            delayed?.();
+            window.confirm = savedConfirm;
+            if (dialog.open) dialog.close();
+            clearQueue();
+            api = savedAPI;
+            profile = user;
+            prefs.mix = 'off';
+            await resize('ref', 980, 592);
+          }
+        });
+        clearQueue();
+        await go('settings', { tab: 'files' });
+        assert(
+          $('[data-pref=cacheQuality]').options.length === 7 &&
+            $('[data-pref=cache] [value="20"]') &&
+            $('#diskStats').textContent.includes('5 首'),
+          '下载目录、音质和阈值设置',
+        );
+        preferences.close();
+        await until(() => downloadTasks.every((t) => !['active', 'waiting', 'cancelling'].includes(t.state)));
+        await actions.repairDownloads();
+        assert(downloaded().length === 5, '修复下载记录保留可用文件');
+        await cleanup();
+        assert(
+          !downloaded().length && tracks.some((t) => t.local && t.dt === 4000),
+          '清理隔离下载文件保留用户导入类型',
+        );
+      } finally {
+        if (preferences.open) preferences.close();
+        await actions.cancelAll();
+        clearQueue();
+        prefs = saved;
+        await until(() => downloadTasks.every((t) => !['active', 'waiting', 'cancelling'].includes(t.state)));
+        actions.forgetFinished();
+        await cleanup();
+      }
+    });
+
+    await group('私信、联系人和分享 · 模拟账号', async () => {
+      const oldAPI = api,
+        oldProfile = profile;
+      const me = { userId: 42, nickname: '晴音' },
+        friend = { userId: 19, nickname: '夏天', remarkName: '暮夏', signature: '听听夏天的声音。' },
+        other = { userId: 22, nickname: '遥远的海' };
+      const song = { id: 17, name: '海边散步', ar: [{ name: '晴音' }] };
+      const compose = (fromUser, msg, id) => ({
+        id,
+        fromUser,
+        msg: JSON.stringify(msg),
+        time: 1700000000000 + id * 60000,
+      });
+      const start = compose(friend, { msg: '这首歌好适合傍晚听。', song }, 3);
+      const log = [
+        start,
+        compose(friend, { msg: '在听什么？' }, 1),
+        compose(me, { msg: '刚好在找一首歌。' }, 2),
+      ];
+      const calls = [];
+      let pending,
+        delay = false;
+      try {
+        profile = me;
+        api = async (path, data, mode) => {
+          calls.push({ path, data, mode });
+          switch (path) {
+            case 'msg/private/users':
+              return {
+                msgs: [
+                  {
+                    fromUser: friend,
+                    toUser: me,
+                    lastMsg: start.msg,
+                    newMsgCount: 3,
+                    lastMsgTime: start.time,
+                  },
+                  {
+                    fromUser: me,
+                    toUser: other,
+                    lastMsg: '{"album":{"id":1,"name":"海岸"}}',
+                    newMsgCount: 4,
+                    lastMsgTime: start.time,
+                  },
+                ],
+              };
+            case 'msg/private/history':
+              if (delay) await new Promise((r) => (pending = r));
+              if (data.userId === other.userId) return { msgs: [compose(other, { msg: '另一段对话' }, 7)] };
+              return data.time === -1
+                ? { msgs: log, more: true }
+                : { msgs: [compose(me, { msg: '你好！' }, 0), log[1]] };
+            case 'user/getfollows/42':
+              return data.offset === 0
+                ? { more: true, follow: [friend] }
+                : { more: false, follow: [friend, other] };
+            case 'msg/private/send':
+              if (data.type === 'text') log.unshift(compose(me, { msg: data.msg }, 4));
+              return { code: 200 };
+            case 'share/friends/resource':
+              return { code: 200 };
+          }
+          throw Error('未配置的模拟请求 ' + path);
+        };
+        await resize('tall', 980, 678);
+        await go('messages');
+        await wait(380);
+        layout.messages = {
+          width: rect('.dmList').width,
+          compose: hit('[data-a=composeMessage]'),
+          image: rect('.dmRow img').width,
+        };
+        assert(
+          near(rect('.dmList').width, 330) &&
+            hit('[data-a=composeMessage]') &&
+            near(rect('.dmRow img').width, 44) &&
+            $$('.dmRow').length === 2 &&
+            $$('.dmRow')[1].textContent.includes('海岸'),
+          '对话双栏、资源摘要与工具栏命中',
+        );
+        const key = (i) => $$('.dmRow')[i].dataset.v;
+        await actions.openConversation(key(0));
+        assert(
+          calls[1].data.time === -1 &&
+            calls[1].data.limit === 100 &&
+            calls[1].mode === 'w+' &&
+            !$('.dmRow em', $$('.dmRow')[0]) &&
+            $$('.dmRow em').length === 1 &&
+            near(rect('.dmHeader').height, 64) &&
+            $('.dmHeader').textContent.includes('暮夏'),
+          '选择联系人以 -1 读取私信和已读状态，优先显示备注',
+        );
+        assert(
+          $('.dmBubble').textContent.includes('在听什么') &&
+            $$('.dmBubble.outgoing').length === 1 &&
+            near(rect('.dmResource img').width, 44) &&
+            $('[data-a=sendText]').disabled,
+          '按时间排序、区分收发、消息卡片和空输入禁发',
+        );
+        $('#toast').hidden = true;
+        await shot('messages');
+        await actions.older();
+        assert(
+          $$('.dmBubble').length === 4 &&
+            $('.dmBubble').textContent.includes('你好') &&
+            calls.at(-1).data.time === log[1].time,
+          '向前读取历史并去重',
+        );
+        const separator = $('.dmDivider');
+        for (let i = 0; i < 12; i++)
+          separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+        assert(near(rect('.dmList').width, 270), '对话列表可调至 270 点下限');
+        for (let i = 0; i < 6; i++)
+          separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        $('#dm').value = ' 收到啦 ';
+        $('#dm').dispatchEvent(new Event('input'));
+        await Promise.all([actions.sendText(), actions.sendText()]);
+        const sent = calls.filter((c) => c.path === 'msg/private/send');
+        assert(
+          sent.length === 1 &&
+            sent[0].data.msg === '收到啦' &&
+            sent[0].data.userIds === '[19]' &&
+            !$('#dm').value,
+          '模拟发送去除首尾空格并防止重复提交',
+        );
+        await actions.composeMessage();
+        await wait(280);
+        assert(
+          near(rect('dialog[open]').width, 480) &&
+            near(rect('dialog[open]').height, 600) &&
+            $$('.dmPeople button').length === 2,
+          '480 × 600 联系人窗口、分页与去重',
+        );
+        await shot('contacts');
+        $('#dmFind').value = '暮';
+        $('#dmFind').dispatchEvent(new Event('input'));
+        assert(
+          $$('.dmPeople button').length === 1 && $('.dmPeople').textContent.includes('暮夏'),
+          '按备注搜索联系人',
+        );
+        dialog.close();
+        delay = true;
+        const stale = actions.openConversation(key(0));
+        await until(() => !!pending);
+        delay = false;
+        await actions.openConversation(key(1));
+        pending();
+        await stale;
+        assert(
+          $('.dmHistory').textContent.includes('另一段') && !$('.dmResource'),
+          '切换对话后迟到内容不会混入',
+        );
+        share('song', song);
+        await actions.sharePrivate();
+        for (const option of $('#target').options) option.selected = true;
+        $('#message').value = '好听';
+        await actions.sendResource();
+        const resource = calls.at(-1);
+        assert(
+          resource.mode === 'e' &&
+            resource.path === 'msg/private/send' &&
+            resource.data.type === 'song' &&
+            resource.data.id === 17 &&
+            resource.data.userIds === '[19,22]',
+          '歌曲分享给多名模拟联系人',
+        );
+        share('album', song);
+        assert(!$('[data-a=timeline]', dialog), '专辑不展示转发动态');
+        share('playlist', { ...song, id: 38 });
+        actions.timeline();
+        $('#moment').value = '分享我的歌单';
+        await actions.postMoment();
+        assert(
+          calls.at(-1).path === 'share/friends/resource' &&
+            calls.at(-1).data.type === 'playlist' &&
+            calls.at(-1).data.id === 38 &&
+            calls.at(-1).mode === 'e',
+          '模拟动态仅提交选定歌单及附言',
+        );
+      } finally {
+        pending?.();
+        if (dialog.open) dialog.close();
+        messages.clear();
+        profile = oldProfile;
+        api = oldAPI;
+        await resize('ref', 980, 592);
+      }
+    });
+
+    await group('歌单与个人音乐库 · 模拟账号', async () => {
+      const old = {
+        api,
+        profile,
+        accountLists,
+        liked,
+        detailData,
+        menuTrack,
+        confirm: window.confirm,
+        sync: prefs.sync,
+        cache: prefs.cache,
+      };
+      const user = { userId: 123, nickname: '晴音', follows: 2, followeds: 4 };
+      const songs = [71, 72, 73].map((id) => ({
+        id,
+        name: '测试曲目' + id,
+        ar: [{ name: '歌手' }],
+        al: { name: '专辑' },
+        dt: 60000,
+      }));
+      const list = (id, items) => ({
+        id,
+        name: '歌单' + id,
+        creator: user,
+        trackCount: items.length,
+        trackIds: items.map((t) => ({ id: t.id })),
+        tracks: items,
+      });
+      const first = { ...list(1, [songs[0]]), specialType: 5 };
+      let lists = [first, list(2, songs), list(3, [songs[1]])],
+        changed = false,
+        emptyCreation = false;
+      let results = [],
+        used = 0;
+      const calls = (path) => results.filter((c) => c.path === path);
+      const unavailable = async (fn) =>
+        fn().then(
+          () => false,
+          () => true,
+        );
+      try {
+        profile = user;
+        prefs.sync = false;
+        prefs.cache = 0;
+        liked = new Set();
+        api = async (path, data = {}, mode = 'e+') => {
+          results.push({ path, data, mode });
+          switch (path) {
+            case 'user/playlist':
+              return {
+                playlist: lists.slice(data.offset, data.offset + 2),
+                more: data.offset + 2 < lists.length,
+              };
+            case 'v6/playlist/detail':
+              return {
+                playlist:
+                  changed && data.id === 2
+                    ? list(2, [songs[1], songs[0]])
+                    : lists.find((t) => t.id === data.id),
+              };
+            case 'v3/song/detail':
+              return { songs: [...songs].reverse() };
+            case 'playmode/intelligence/list':
+              return { data: [{ id: 0 }, { id: 72 }, { id: 71 }] };
+            case 'v1/radio/get':
+              return { data: songs };
+            case 'v3/discovery/recommend/songs':
+              return { data: { dailySongs: songs } };
+            case 'play-record/song/list':
+              return { data: { list: [{ data: songs[1] }, {}] } };
+            case 'v1/user/detail/123':
+              return { profile: user, level: 7, listenSongs: 350 };
+            case 'album/sublist':
+            case 'artist/sublist':
+              return { data: [{ id: 7, name: '已收藏' }] };
+            case 'djradio/get/subed':
+              return { djRadios: [{ id: 8, name: '电台' }] };
+            case 'playlist/create':
+              return emptyCreation ? { code: 200 } : { code: 200, playlist: list(9, []) };
+            case 'playlist/order/update':
+              lists = JSON.parse(data.ids).map((id) => lists.find((t) => t.id === id));
+              throw Error('音乐服务返回空响应');
+            case 'v1/cloud/get':
+              return { data: [{ songId: 71, simpleSong: songs[0] }], size: 1234, maxSize: 2345 };
+            case 'v1/playlist/manipulate/tracks':
+              return { code: used++ === 0 ? 512 : 200 };
+            case 'playlist/manipulate/tracks':
+            case 'radio/like':
+            case 'playlist/subscribe':
+            case 'playlist/unsubscribe':
+            case 'album/sub':
+            case 'album/unsub':
+            case 'artist/sub':
+            case 'artist/unsub':
+            case 'djradio/sub':
+            case 'djradio/unsub':
+            case 'playlist/remove':
+            case 'feedback/weblog':
+            case 'cloud/del':
+              return { code: 200 };
+          }
+          throw Error('未覆盖的模拟账号路径 ' + path);
+        };
+        await go('playlists');
+        assert(
+          accountLists.length === 3 &&
+            calls('user/playlist')[1].data.offset === 2 &&
+            calls('v6/playlist/detail')[0].data.n === 0 &&
+            liked.has(71),
+          '个人歌单分页与收藏歌曲按原顺序读取',
+        );
+        const picks = await heartSongs();
+        const seed = calls('playmode/intelligence/list')[0].data;
+        assert(
+          seed.startMusicId === 71 &&
+            seed.songId === 71 &&
+            seed.playlistId === 1 &&
+            seed.type === 'fromPlayOne' &&
+            picks.map((t) => t.id).join() === '72,71',
+          '心动模式选取喜欢歌曲并恢复推荐顺序',
+        );
+        assert(
+          (await fm()).length === 3 && calls('v1/radio/get')[0].data.mode === 'EXPLORE',
+          '私人漫游探索模式',
+        );
+        const daily = await views.daily({}, pageToken);
+        assert(
+          daily.includes('测试曲目72') && calls('v3/discovery/recommend/songs').length === 1,
+          '每日推荐歌曲解析',
+        );
+        const profilePage = await views.profile({ id: 123 });
+        assert(
+          profilePage.includes('晴音') && profilePage.includes('350') && profilePage.includes('歌单2'),
+          '个人主页、关注数据及歌单',
+        );
+        await actions.sortLists();
+        actions.moveList(2);
+        await actions.saveListOrder();
+        assert(
+          calls('playlist/order/update').length === 1 &&
+            calls('playlist/order/update')[0].data.ids === '[1,3,2]' &&
+            accountLists[1].id === 3,
+          '排序时保留喜欢歌单首位，空响应后复查避免重复提交',
+        );
+        await go('detail', { kind: 'playlist', id: 2 });
+        menuTrack = playingList[0];
+        await choice('move');
+        $('#toIndex').value = 3;
+        changed = true;
+        assert(
+          (await unavailable(actions.orderSong)) && !calls('playlist/manipulate/tracks').length,
+          '远端增删歌曲后拒绝用过期页面提交排序',
+        );
+        changed = false;
+        await actions.orderSong();
+        assert(
+          calls('playlist/manipulate/tracks')[0].data.trackIds === '[72,73,71]' &&
+            calls('playlist/manipulate/tracks')[0].data.op === 'update',
+          '核对本人歌单后按完整 ID 序列排序',
+        );
+        await modifyList(71, 2, 'del');
+        assert(
+          calls('v1/playlist/manipulate/tracks')[1].data.trackIds === '["71","71"]' &&
+            calls('v1/playlist/manipulate/tracks')[1].data.op === 'del',
+          '移除歌曲时处理 512 重试',
+        );
+        window.confirm = () => true;
+        await actions.deleteList(2);
+        assert(
+          calls('playlist/remove')[0].mode === 'w' &&
+            calls('playlist/remove')[0].data.ids === '[2]' &&
+            (await unavailable(() => actions.deleteList(1))),
+          '删除自建歌单请求与收藏歌单保护',
+        );
+        for (const priv of [false, true]) {
+          actions.createList();
+          $('#newName').value = '工作日';
+          $('#private').checked = priv;
+          await actions.makeList();
+        }
+        assert(
+          calls('playlist/create')
+            .map((c) => c.data.privacy)
+            .join() === '0,10' &&
+            calls('playlist/create').every((c) => c.mode === 'w' && c.data.type === 'NORMAL'),
+          '公开及私密歌单参数',
+        );
+        emptyCreation = true;
+        actions.createList();
+        $('#newName').value = '模拟异常';
+        assert((await unavailable(actions.makeList)) && dialog.open, '没有新歌单 ID 时不报告创建成功');
+        dialog.close();
+        for (const [kind, path, mode] of [
+          ['artist', 'artist/sub', 'w-empty'],
+          ['album', 'album/sub', 'w'],
+          ['playlist', 'playlist/subscribe', 'e'],
+          ['podcast', 'djradio/sub', 'w-empty'],
+        ]) {
+          detailData = { kind, id: 9, sub: false };
+          await subscribe();
+          assert(
+            detailData.sub &&
+              calls(path)[0].mode === mode &&
+              (kind === 'artist' ? calls(path)[0].data.artistIds === '[9]' : calls(path)[0].data.id === 9),
+            '模拟关注或收藏 ' + kind,
+          );
+          await subscribe();
+          assert(
+            !detailData.sub && calls(path.replace('/sub', '/unsub')).length === 1,
+            '模拟取消关注或收藏 ' + kind,
+          );
+        }
+        for (const section of ['albums', 'artists', 'subscriptions']) {
+          await go(section);
+          assert($('.card', page), '模拟音乐库列表 ' + section);
+        }
+        await go('history', { tab: 'cloud' });
+        assert(playingList.length === 1 && playingList[0].id === 72, '忽略失效的云端播放记录');
+        await go('cloud');
+        menuTrack = playingList[0];
+        assert(menuTrack?.cloudId === 71 && page.textContent.includes('测试曲目71'), '模拟云盘容量及歌曲表');
+        window.confirm = () => false;
+        await choice('removeCloud');
+        assert(!calls('cloud/del').length, '未确认不提交删除云盘歌曲');
+        window.confirm = () => true;
+        await choice('removeCloud');
+        assert(calls('cloud/del')[0].data.songIds[0] === 71, '模拟云盘删除使用原始歌曲 ID');
+        prefs.sync = true;
+        notePlay({ ...songs[0], source: 234 });
+        playTime = 5.9;
+        await reportEnd();
+        prefs.sync = false;
+        const logs = calls('feedback/weblog');
+        const [start, end] = logs.map((x) => JSON.parse(x.data.logs)[0]);
+        assert(
+          logs[0].mode === 'log' &&
+            start.action === 'startplay' &&
+            start.json.content === 'id=234' &&
+            start.json.id === '71',
+          '模拟网易云播放记录和来源',
+        );
+        assert(
+          logs[1].mode === 'w' &&
+            end.action === 'play' &&
+            end.json.sourceId === 234 &&
+            end.json.time === 5 &&
+            end.json.end === 'playend',
+          '模拟播放时长同步只上报有效整秒',
+        );
+      } finally {
+        if (dialog.open) dialog.close();
+        window.confirm = old.confirm;
+        api = old.api;
+        profile = old.profile;
+        accountLists = old.accountLists;
+        liked = old.liked;
+        detailData = old.detailData;
+        menuTrack = old.menuTrack;
+        prefs.sync = old.sync;
+        prefs.cache = old.cache;
+        reported = null;
+      }
+    });
+
     await group('离线错误处理和会话', async () => {
       await go('cloud');
       assert(page.textContent.includes('登录'), '未登录云盘提示');

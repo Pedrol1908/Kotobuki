@@ -71,13 +71,13 @@ function program(p) {
     dt: p.duration || p.mainSong?.dt || p.mainSong?.duration,
   };
 }
-async function details(ids, known = []) {
+async function details(ids, known = [], batchSize = 300) {
   let byId = new Map(known.map((x) => [String(x.id), x])),
     missing = ids.filter((id) => !byId.has(String(id)));
-  for (let i = 0; i < missing.length; i += 300) {
+  for (let i = 0; i < missing.length; i += batchSize) {
     let r = await api(
       'v3/song/detail',
-      { c: JSON.stringify(missing.slice(i, i + 300).map((id) => ({ id }))) },
+      { c: JSON.stringify(missing.slice(i, i + batchSize).map((id) => ({ id }))) },
       'w+',
     );
     for (let s of r.songs || []) byId.set(String(s.id), s);
@@ -197,11 +197,11 @@ function songRow(t, i) {
   const selectedRow = selected.has(i);
   return `<div class="song ${selectedRow ? 'selected' : ''}" data-a="playAt" data-v="${i}" data-id="${esc(t.id)}" tabindex="0">
  <button data-a="select" data-v="${i}" class="index" title="选择歌曲">${selectedRow ? icon('check') : i + 1}</button>
- ${img(cover(t), 100)}<div class="title"><b>${esc(t.name)}${t.mark & 1048576 ? ' 🅴' : ''}</b><small>${esc(artist(t) || '未知歌手')}${t.fee === 1 ? ' · VIP' : ''}${t.download ? ' · 已下载' : ''}</small></div>
+ ${img(cover(t), 100)}<div class="title"><b>${esc(t.name)}${t.mark & 1048576 ? ' 🅴' : ''}</b><small>${esc(artist(t) || '未知歌手')}${t.fee === 1 ? ' · VIP' : ''}${t.download ? ' · 已下载 · ' + esc(levels[t.level] || t.level || '本地音质') : ''}</small></div>
  <span class="album">${esc(album(t).name)}</span>${typeof t.id === 'number' && !t.program ? btn('like', 'heart', '喜欢', t.id, 'likeSlot') : '<span class="likeSlot"></span>'}<time>${fmt(dur(t))}</time>${btn('songMenu', 'more', '更多操作', i)}</div>`;
 }
 function songTools() {
-  return `<div class="row actions">${pill('playAll', '播放全部', '', 'play', 'primary')}${pill('shuffleAll', '随机播放', '', 'shuffle')}${pill('append', '加入队列', '', 'plus')}${playingList.some((t) => typeof t.id === 'number') ? pill('bulk', '下载', '', 'download') : ''}${pill('selectAll', '多选')}<small id="selection">${playingList.length} 首</small></div>`;
+  return `<div class="row actions">${pill('playAll', '播放全部', '', 'play', 'primary')}${pill('shuffleAll', '随机播放', '', 'shuffle')}${pill('append', '加入队列', '', 'plus')}${playingList.some((t) => isOnline(t) && !t.download) ? pill('bulk', '下载', '', 'download') : ''}${pill('selectAll', '多选')}<small id="selection">${playingList.length} 首</small></div>`;
 }
 function songs(list, token = pageToken, tools = true) {
   if (token !== pageToken) return '';
@@ -694,14 +694,20 @@ async function heartSongs() {
   let ids = [...liked];
   if (!ids.length || !accountLists.length) throw Error('需要先收藏歌曲');
   let id = ids[Math.floor(Math.random() * ids.length)];
-  let d = await api('playmode/intelligence/list', {
-    songId: id,
-    startMusicId: id,
-    playlistId: accountLists[0].id,
-    type: 'fromPlayOne',
-    count: 1,
-  });
-  return details((d.data || []).map((x) => x.id));
+  let d = await api(
+    'playmode/intelligence/list',
+    {
+      songId: id,
+      startMusicId: id,
+      playlistId: accountLists[0].id,
+      type: 'fromPlayOne',
+      count: 1,
+    },
+    'e',
+  );
+  const songs = await details((d.data || []).map((x) => x.id).filter((id) => id > 0));
+  if (!songs.length) throw Error('暂时没有可播放的心动推荐');
+  return songs;
 }
 views.heart = asList('心动模式', heartSongs, true);
 views.similar = asList(
@@ -801,6 +807,7 @@ views.podcasts = async ({ cat = 'recommend', offset = 0 }, seq) => {
 };
 Object.assign(actions, {
   search: (q) => {
+    if (togetherRoom.isLink(q)) return togetherRoom.open(q);
     q = q.trim();
     $('#query').value = q;
     $('#query').blur();
@@ -864,7 +871,8 @@ views.detail = async ({ kind, id, offset = 0, tab = 'hot', asc = false }, seq) =
     sub = !!item.subscribed;
     let ids = (item.trackIds || []).map((t) => t.id);
     list = ids.length ? await details(ids, item.tracks || []) : (item.tracks || []).map(simpleSong);
-    if (isMine && id !== accountLists[0]?.id) tools += pill('deleteList', '删除歌单', id);
+    if (isMine && accountLists.length && id !== accountLists[0].id && item.specialType !== 5)
+      tools += pill('deleteList', '删除歌单', id);
   } else if (kind === 'album') {
     let r = await api('v1/album/' + id);
     item = r.album;
@@ -1053,9 +1061,10 @@ views.history = async ({ tab = 'local' }, seq) => {
   if (tab !== 'local') {
     requireLogin();
     if (tab === 'cloud')
-      items = (await api('play-record/song/list', { limit: 100 }, 'w+')).data.list.map((x) =>
-        simpleSong(x.data),
-      );
+      items = ((await api('play-record/song/list', { limit: 100 }, 'w+')).data?.list || [])
+        .map((x) => x.data)
+        .filter(Boolean)
+        .map(simpleSong);
     else {
       let d = await api('v1/play/record', { uid: profile.userId, type: tab === 'week' ? 1 : 0 }, 'w+');
       items = (d.weekData || d.allData || []).map((x) => simpleSong(x.song));
@@ -1086,66 +1095,6 @@ document.addEventListener('keydown', (e) => {
   if (e.target.id === 'localQuery' && e.key === 'Enter') go('local', { filter: e.target.value }, true);
   if (e.target.classList.contains('song') && e.key === 'Enter') dispatch('playAt', e.target.dataset.v);
 });
-views.downloads = async (_, seq) =>
-  heading(
-    '下载',
-    pill('open', '打开文件夹', 'folder', 'folder') + pill('nav', '下载设置', 'settings', 'settings'),
-  ) +
-  '<div id="jobs"></div>' +
-  songs(
-    tracks.filter((t) => t.download),
-    seq,
-  );
-let workers = 0;
-function download(list) {
-  for (let t of list.filter(isOnline)) {
-    if (downloadTasks.some((x) => x.t.id === t.id && ['等待中', '下载中'].includes(x.status))) continue;
-    downloadTasks.unshift({ t, level: prefs.download, status: '等待中' });
-  }
-  if (!downloadTasks.length) return toast('只支持下载网易云音乐授权的歌曲');
-  toast('已加入下载任务');
-  runDownloads();
-  showJobs();
-}
-async function runDownloads() {
-  while (workers < 2) {
-    let task = downloadTasks.findLast((x) => x.status === '等待中');
-    if (!task) break;
-    task.status = '下载中';
-    workers++;
-    (async () => {
-      try {
-        let text = await lyricData(task.t).catch(() => ({}));
-        if (task.status === '取消') return;
-        await rpc('download', { track: { ...task.t, lyricData: text }, level: task.level });
-        task.status = '完成';
-        tracks = await rpc('list');
-        if (route.name === 'downloads') render(route);
-      } catch (e) {
-        task.status = e.message;
-        toast(task.t.name + ' · ' + e.message);
-      } finally {
-        workers--;
-        showJobs();
-        runDownloads();
-      }
-    })();
-  }
-}
-async function showJobs() {
-  if (!$('#jobs')) return;
-  let progress = await rpc('jobs').catch(() => ({}));
-  if (!$('#jobs')) return;
-  $('#jobs').innerHTML = downloadTasks
-    .map(
-      ({ t, status }, i) =>
-        `<div class="setting"><b>${esc(t.name)}</b><span>${esc(status)} ${progress[t.id] ?? ''}${progress[t.id] != null ? '%' : ''}</span>${['等待中', '下载中'].includes(status) ? pill('cancel', '取消', i) : status === '完成' ? pill('forget', '移除记录', i) : pill('retry', '重试', i)}</div>`,
-    )
-    .join('');
-}
-setInterval(() => {
-  if (workers) showJobs();
-}, 900);
 let menuTrack = null;
 function songMenu(t, b) {
   if (!t) return;
@@ -1168,8 +1117,11 @@ function songMenu(t, b) {
     );
     if (album(t).id) choices.push(['album', '查看专辑']);
     if (people(t)[0]?.id) choices.push(['artist', '查看歌手']);
-    if (route.name === 'detail' && detailData?.isMine && playingList.includes(t))
-      choices.push(['detach', '从歌单移除'], ['move', '调整歌曲顺序']);
+    if (route.name === 'detail' && detailData?.isMine && playingList.includes(t)) {
+      choices.push(['detach', '从歌单移除']);
+      if (accountLists.length && detailData.id !== accountLists[0].id && detailData.item.specialType !== 5)
+        choices.push(['move', '调整歌曲顺序']);
+    }
   }
   if (t.local) choices.push(['upload', '上传到音乐云盘']);
   if (t.local || t.download) choices.push(['remove', t.local ? '从音乐库移除' : '删除下载文件']);
@@ -1181,6 +1133,7 @@ function songMenu(t, b) {
           '播放音质 · ' + (levels[activeSource?.level] || activeSource?.level || levels[prefs.quality]),
         ) +
         pill('style', '歌词样式') +
+        (lyrics.length && !isMini() ? pill('shareLyrics', '分享歌词') : '') +
         pill('floating', '桌面歌词') +
         pill('mini', '迷你播放器') +
         pill('together', '一起听') +
@@ -1214,8 +1167,9 @@ async function choice(k) {
     case 'upload':
       return upload(t);
     case 'removeCloud':
+      requireLogin();
       if (!confirm('确认从网易云音乐云盘删除这首歌？')) return;
-      await api('cloud/del', { songIds: [t.cloudId] }, 'w');
+      await api('cloud/del', { songIds: [t.cloudId] }, 'w-empty');
       return render(route);
     case 'album':
     case 'artist':
@@ -1223,11 +1177,14 @@ async function choice(k) {
       if (immersiveOpen) full(false);
       if (k === 'similar') return go(k, { id: t.id });
       return go('detail', { kind: k, id: k === 'album' ? album(t).id : people(t)[0].id });
-    case 'move':
+    case 'move': {
+      requireLogin();
+      const ids = ownedTrackIDs(detailData.item, profile.userId, detailData.id);
       return modal(
         '调整歌曲顺序',
-        `<input class="text" type="number" id="toIndex" min="1" max="${playingList.length}" value="${playingList.indexOf(t) + 1}">${pill('orderSong', '保存到云端')}`,
+        `<input class="text" type="number" id="toIndex" min="1" max="${ids.length}" value="${ids.indexOf(t.id) + 1}">${pill('orderSong', '保存到云端')}`,
       );
+    }
     case 'detach':
       if (confirm('确认从当前歌单移除？')) return modifyList(t.id, detailData.id, 'del');
       return;
@@ -1280,19 +1237,6 @@ Object.assign(actions, {
       toast(`已导入 ${n} 首`);
       render(route);
     }
-  },
-  cancel: (i) => {
-    downloadTasks[i].status = '取消';
-    showJobs();
-    return rpc('cancel', { id: String(downloadTasks[i].t.id) });
-  },
-  retry: (i) => {
-    downloadTasks[i].status = '等待中';
-    runDownloads();
-  },
-  forget: (i) => {
-    downloadTasks.splice(i, 1);
-    showJobs();
   },
   songMenu: (i, b) => songMenu(playingList[+i], b),
   currentMore: (_, b) => songMenu(nowTrack(), b),

@@ -252,7 +252,15 @@ const backdrop = (() => {
       resize();
       return;
     }
-    if (!loaded) root.dataset.renderer = 'layers';
+    // The first WebGL context and shader link can stall the UI for much
+    // of the 300 ms sheet transition. Decode in parallel, then initialize
+    // after the slide. The single ambient cover remains visible meanwhile.
+    const opening =
+      !renderer &&
+      $('#immersive')
+        .getAnimations()
+        .find((a) => a.id === 'layer');
+    if (!loaded) root.dataset.renderer = opening ? 'still' : 'layers';
     try {
       geometry ??= fetch('meshes.bin')
         .then((r) => r.arrayBuffer())
@@ -271,6 +279,10 @@ const backdrop = (() => {
         }),
       ]);
       if (id !== generation || !immersiveOpen) return;
+      if (opening) {
+        await opening.finished.catch(() => {});
+        if (id !== generation || !immersiveOpen) return;
+      }
       lyricStage.sampleAccent(img);
       renderer ??= createRenderer(meshes);
       renderer.texture(img);

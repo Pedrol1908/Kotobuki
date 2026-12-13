@@ -22,6 +22,13 @@ const icons = {
   chat: 'M4 4h16q2 0 2 2v10q0 2-2 2h-9l-6 4v-4q-3 0-3-2V6q0-2 2-2zM7 11h.3m4.5 0h.3m4.4 0h.3',
   settings:
     'M3 6h3m4 0h11M3 12h11m4 0h3M3 18h6m4 0h8M10 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M13 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  composeMail: 'M13 5H5v15h15v-8M10 14l1-4 8-8 3 3-8 8zM17 4l3 3',
+  sendUp: 'M12 20V4M5 11l7-7 7 7',
+  people:
+    'M13 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0M4 18c0-6 12-6 12 0v1H4zM15 5a3 3 0 0 1 0 6M17 14q3 1 3 5h-2M3 5q-3 3 0 6M21 5q3 3 0 6',
+  refresh: 'M19 10a7.5 7.5 0 1 0 0 4M19 4v6h-6',
+  okCircle: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12l3 3 7-7',
+  shareUp: 'M12 14V2M8 6l4-4 4 4M7 9H4v12h16V9h-3',
   user: 'M17 8a5 5 0 1 1-10 0 5 5 0 1 1 10 0M3 21a9 7 0 0 1 18 0Z',
   close: 'M6 6l12 12M18 6 6 18',
   back: 'M15 5l-7 7 7 7',
@@ -165,6 +172,8 @@ const defaults = {
   skyTilt: 8,
   skyDrift: 1,
   tapSeek: true,
+  longPressShare: true,
+  cacheQuality: 'exhigh',
   pv: 0,
   pvEngine: 'auto',
   pvCustomized: false,
@@ -262,7 +271,7 @@ function persist(now = false) {
     return;
   }
   const state = {
-    prefs,
+    prefs: { ...prefs, ...togetherRoom.saved },
     queue,
     current,
     historyList,
@@ -280,7 +289,7 @@ function modal(title, html, wide = false) {
   modalId++;
   $('#modal').innerHTML =
     `<div class="modalHead"><h2>${esc(title)}</h2>${btn('dismiss', 'close', '关闭')}</div>${html}`;
-  dialog.classList.remove('accountSheet', 'onboarding', 'loginSheet');
+  dialog.classList.remove('accountSheet', 'onboarding', 'loginSheet', 'roomSheet', 'messageSheet');
   dialog.classList.toggle('wide', wide);
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
@@ -318,7 +327,8 @@ function nav() {
   const list = $('nav'),
     scroll = list.scrollTop;
   const parent = [route, ...historyPages.slice().reverse()].find((r) => Object.hasOwn(navItems, r.name));
-  const active = parent?.name || 'home';
+  const active = route.name === 'messages' ? 'messages' : parent?.name || 'home';
+  $('#messageTools').hidden = true;
   $('#search').hidden = route.name !== 'search';
   if (route.name === 'search') {
     const select = $('#searchSource');
@@ -374,6 +384,7 @@ function go(name, arg = {}, replace = false) {
 }
 async function render(r, backwards = false) {
   const seq = ++pageToken;
+  messages.clear();
   route = r;
   selected.clear();
   playingList = [];
@@ -398,6 +409,7 @@ async function render(r, backwards = false) {
     await begin;
     if (seq !== pageToken) return;
     page.innerHTML = html;
+    if (r.name === 'messages') messages.mount();
     markPlaying();
     $('main').scrollTop = r.scroll || 0;
     if (r.name === 'downloads') showJobs();
@@ -538,7 +550,7 @@ $('#query').oninput = () => {
   let q = $('#query').value.trim();
   clearTimeout(pendingSearch);
   $('#suggest').hidden = true;
-  if (!q || prefs.source !== 'netease') return;
+  if (!q || togetherRoom.isLink(q) || prefs.source !== 'netease') return;
   pendingSearch = setTimeout(async () => {
     const list = await api('search/suggest/keyword', { s: q }, 'w+')
       .then((r) => r.result?.allMatch || [])

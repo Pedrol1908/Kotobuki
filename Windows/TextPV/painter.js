@@ -52,7 +52,7 @@ function paint(canvas, s) {
   const W = canvas.clientWidth,
     H = canvas.clientHeight;
   if (!W || !H) return;
-  const dpr = min(devicePixelRatio, 1920 / max(W, H));
+  const dpr = min(devicePixelRatio, 1920 / max(W, H), s.pixelRatio || devicePixelRatio);
   const cw = Math.round(W * dpr),
     ch = Math.round(H * dpr);
   if (canvas.width !== cw || canvas.height !== ch) {

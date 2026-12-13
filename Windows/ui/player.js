@@ -458,7 +458,7 @@ async function resolveTrack(t) {
 }
 function clean(a) {
   if (!a) return;
-  a.onplay = a.onpause = a.ontimeupdate = a.onended = a.onerror = null;
+  a.onplay = a.onpause = a.ontimeupdate = a.onended = a.onerror = a.onseeked = null;
   a.pause();
   if (a.deck) {
     for (const node of [a.deck.chain, ...a.deck.bands, a.deck.level]) node.disconnect();
@@ -493,8 +493,8 @@ function notePlay(t) {
   historyList = [t, ...historyList.filter((x) => x.id !== t.id)].slice(0, 300);
   recentStarts = [...recentStarts.filter((id) => id !== t.id), t.id].slice(-20);
   counts[t.id] = (counts[t.id] || 0) + 1;
-  if (isOnline(t) && prefs.cache > 0 && counts[t.id] === prefs.cache && !tracks.some((x) => x.id === t.id))
-    download([t]);
+  if (isOnline(t) && prefs.cache > 0 && counts[t.id] >= prefs.cache && !tracks.some((x) => x.id === t.id))
+    download([t], prefs.cacheQuality, true);
   if (prefs.sync && profile && isOnline(t)) {
     reported = t;
     api(
@@ -518,11 +518,12 @@ function notePlay(t) {
   }
   persist();
 }
-async function play(index, at = 0) {
-  if (!queue[index]) return;
+async function play(index, at = 0, remote = null) {
+  const list = remote?.list || queue;
+  if (!list[index] || remote?.signal.aborted) return;
   autoMix.cancel();
   const request = ++tokenPlay,
-    t = queue[index],
+    t = list[index],
     old = audio;
   buffering = true;
   old.pause();
@@ -531,30 +532,37 @@ async function play(index, at = 0) {
     audioGraph();
     await ctx.resume();
     let src = await resolveTrack(t);
-    if (request !== tokenPlay) return;
+    if (request !== tokenPlay || remote?.signal.aborted) return;
     const next = new Audio();
     next.preload = 'auto';
     next.src = src.url;
     autoMix.connect(next, 1);
     if (at > 0) next.currentTime = at;
     if (prefs.sink && ctx.setSinkId) await ctx.setSinkId(prefs.sink).catch(() => {});
-    if (request !== tokenPlay) {
+    if (request !== tokenPlay || remote?.signal.aborted) {
       clean(next);
       return;
     }
+    const cancelPending = () => clean(next);
+    remote?.signal.addEventListener('abort', cancelPending, { once: true });
     try {
-      await next.play();
+      // A paused remote track must never briefly start playing or count as a listen.
+      if (remote?.playing !== false) await next.play();
     } catch (err) {
       clean(next);
+      if (remote?.signal.aborted) return;
       throw Error(
         err.name === 'NotAllowedError' ? '请点击播放按钮继续' : '音频加载失败，可能是当前格式或网络不可用',
       );
+    } finally {
+      remote?.signal.removeEventListener('abort', cancelPending);
     }
-    if (request !== tokenPlay) {
+    if (request !== tokenPlay || remote?.signal.aborted) {
       clean(next);
       return;
     }
     clean(old);
+    if (remote) queue = list;
     activateDeck(next, src, t, index);
   } finally {
     if (request === tokenPlay) {
@@ -565,7 +573,8 @@ async function play(index, at = 0) {
   }
 }
 function activateDeck(next, src, t, index) {
-  const former = nowTrack();
+  const formerId = audio.songId;
+  next.songId = t.id;
   reportEnd();
   playTime = 0;
   lastTick = performance.now();
@@ -584,18 +593,31 @@ function activateDeck(next, src, t, index) {
     lastTick = n;
     autoMix.tick();
   };
+  next.onseeked = () => {
+    // Chromium can clamp a seek to available media after currentTime is set.
+    if (next === audio && next.paused) {
+      updateTime();
+      syncLyrics();
+    }
+  };
   next.onended = () => {
     if (!autoMix.ended(next) && audio === next && !buffering) step(1, true).catch(problem);
   };
   next.onpause = () => {
     if (audio === next) {
       barState();
+      if (textPV.scaled) syncLyrics(true);
       persist();
       syncRoom('PAUSE');
     }
   };
+  let counted = !next.paused;
   next.onplay = () => {
     if (audio === next) {
+      if (!counted) {
+        counted = true;
+        notePlay(t);
+      }
       lastTick = performance.now();
       barState();
       syncRoom('PLAY');
@@ -604,7 +626,7 @@ function activateDeck(next, src, t, index) {
   next.onerror = () => {
     if (audio === next && next.src) toast('音频流中断，点击播放重试');
   };
-  notePlay(t);
+  if (counted) notePlay(t);
   renderBar();
   renderArt();
   updatePanel();
@@ -616,7 +638,7 @@ function activateDeck(next, src, t, index) {
       album: album(t).name || '',
       artwork: [{ src: new URL(imgUrl(cover(t)), location.href).href }],
     });
-  syncRoom('GOTO', former?.id);
+  syncRoom('GOTO', formerId);
 }
 function randomize(xs) {
   let a = xs.slice();
@@ -656,7 +678,9 @@ async function playSet(list, at = 0, shuffle = false) {
   const source = route.name === 'detail' && route.arg.kind === 'playlist' ? route.arg.id : 0;
   const cleanList = list.map((t) => ({ ...t, source: t.source || source }));
   const request = ++tokenPlay;
+  shuffle = shuffle && !togetherRoom.active;
   const order = shuffle ? await shuffled(cleanList) : cleanList;
+  if (shuffle && togetherRoom.active) return;
   if (request !== tokenPlay) return;
   originalQueue = shuffle ? cleanList : null;
   prefs.shuffle = shuffle;
@@ -1185,6 +1209,7 @@ function queueHTML() {
     <div class="queueList">${queue.map((t, i) => `<div class="qItem ${i === current ? 'current' : ''}" draggable="true" data-a="queued" data-v="${i}">${img(cover(t), 100)}<div class="title"><b>${esc(t.name)}</b><small>${esc(trackCredit(t))}</small></div>${btn('queueItemMore', 'more', '歌曲操作', i)}</div>`).join('')}</div>`;
 }
 actions.autoMix = () => {
+  if (togetherRoom.locked()) return;
   if (prefs.mix !== 'off') prefs.mixLast = prefs.mix;
   prefs.mix = prefs.mix === 'off' ? prefs.mixLast : 'off';
   autoMix.change();
@@ -1229,6 +1254,7 @@ function clearQueue() {
   loadedId = null;
   queue = [];
   current = -1;
+  togetherRoom.refreshView();
   lyrics = [];
   lineIndex = -1;
   resumeAt = 0;
@@ -1252,6 +1278,7 @@ Object.assign(actions, {
   quieter: () => volume(prefs.volume - 0.05),
   mute: () => volume(prefs.volume ? 0 : previousVol),
   repeat: () => {
+    if (togetherRoom.locked()) return;
     prefs.loop = (prefs.loop + 1) % 3;
     autoMix.change();
     toast(['顺序播放', '列表循环', '单曲循环'][prefs.loop]);
@@ -1259,12 +1286,13 @@ Object.assign(actions, {
     persist();
   },
   shuffle: async () => {
+    if (togetherRoom.locked()) return;
     if (!queue.length) return toast('队列为空');
     if (!prefs.shuffle) {
       let copy = queue.slice(),
         a = nowTrack();
       let result = await shuffled(copy, current);
-      if (nowTrack() !== a || queue.length !== copy.length) return;
+      if (togetherRoom.active || nowTrack() !== a || queue.length !== copy.length) return;
       originalQueue = copy;
       queue = result;
       current = 0;
@@ -1297,6 +1325,7 @@ Object.assign(actions, {
   queued: (i) => play(+i),
   line: (i) => prefs.tapSeek && lyrics[+i] && seek(lyrics[+i].at / 1000),
   similarToggle: () => {
+    if (togetherRoom.locked()) return;
     prefs.similar = !prefs.similar;
     persist();
     updatePanel();

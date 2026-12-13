@@ -1,4 +1,4 @@
-# Kotobuki 0.5.0 桌面布局核对
+# Kotobuki 0.6.0 桌面布局核对
 
 以 [MeloXDesktop 的 0b5ee73 版](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460/MeloXDesktop) 为依据。对照[主页](https://melox.luoxe.cn/mac/home.png)、[播放页](https://melox.luoxe.cn/mac/immersive-player.png)、[歌单](https://melox.luoxe.cn/mac/playlist.png)、[队列](https://melox.luoxe.cn/mac/queue.png)、[歌词侧栏](https://melox.luoxe.cn/mac/lyrics-pane.png)和[账户](https://melox.luoxe.cn/mac/account.png)检查主要位置。官网示例和仓库有出入时取该提交的 Swift 代码及[中文资源](../MeloXLocalization/zh-Hans.lproj/Localizable.strings)，因此侧栏也列出收藏专辑、关注歌手和本地音乐。
 
@@ -16,10 +16,13 @@
 | 全屏歌词 | [EVA](../MeloX/Features/Player/Lyrics/EVA)、[天际](../MeloX/Features/Player/Lyrics/Skyline)、[文字 PV](../MeloX/Features/Player/TextPV) | 三种特殊模式使用上游移动端的排版和桌面端的播放器控制。EVA 留出顶部和底部控制区域，收起后按整窗排版。天际预览按当前句和下一句的实测高度定位。文字 PV 在独立的全窗画布中合成。 |
 | 迷你窗口 | [迷你播放器](../MeloXDesktop/Features/Player/DesktopMiniPlayerWindow.swift) | 置顶紧凑条 320 × 145，大封面 320 × 320。鼠标移入显示控制按钮。歌词或队列在下方展开，最多增加 600，并受显示器工作区高度限制。 |
 | 引导、账户和设置 | [引导](../MeloXDesktop/Features/Onboarding/DesktopOnboardingDialog.swift)、[账户](../MeloXDesktop/Features/Account)、[设置](../MeloXDesktop/Features/Settings/DesktopSettingsView.swift) | 欢迎、偏好、账户共三步，最大 760 × 650。账户面板最大 500 × 600。设置宽 650，共六个标签，随所选内容调整高度。 |
+| 一起听 | [DesktopListenTogetherView](../MeloXDesktop/Features/ListenTogether/DesktopListenTogetherView.swift) | 窗口 620 × 620，标题字号 28、内边距 26。房间信息内边距 28，歌曲封面 72，头像 40。邀请框在两到四行之间调整。小屏幕限制高度并滚动内容。 |
+| 私信和联系人 | [DesktopMessagesView](../MeloXDesktop/Features/Messages/DesktopMessagesView.swift) | 对话列表默认宽 330，可在 270 到 410 之间拖动，受聊天区剩余宽度限制。对话头像 44，当前联系人头像 38，标题栏高 64。发起私信窗口最大 480 × 600。窄窗口改成单栏。 |
+| 分享歌词 | [歌词分享](../MeloX/Features/Player/Lyrics/Sharing) | 参考移动端选段逻辑。在桌面窗口保留键盘、滚动、复制和系统分享。 |
 
 ## 复测
 
-按 [构建说明](../README.md#从源码构建)运行自检。查看 `%TEMP%\Kotobuki-Smoke\results.json` 中的 `layout` 和 `motion`。测试过的界面会以 PNG 保存到同一临时目录，每一轮会刷新文件。测试使用独立资料目录和静音输出，账户面板使用模拟昵称。网页控件通过实际边界及点击命中测试检查。动画测试详见 [MOTION.md](MOTION.md)。
+按 [构建说明](../README.md#从源码构建)运行自检。查看 `%TEMP%\Kotobuki-Smoke\results.json` 中的 `layout` 和 `motion`。测试过的界面会以 PNG 保存到同一临时目录，每一轮会刷新文件。测试使用独立资料目录和静音输出，账户、一起听和私信使用模拟资料。网页控件通过实际边界及点击命中测试检查。动画测试详见 [MOTION.md](MOTION.md)。
 
 ## 平台差异
 
