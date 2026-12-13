@@ -765,6 +765,16 @@ function lyricSettings() {
       pv: '文字 PV',
       skyline: '天际歌词',
     }) +
+    toggleSetting('melisma', '新版流动歌词（按 MelismaKit 参数）') +
+    slider(
+      prefs.melisma ? 'flowSize' : 'lyricSize',
+      '流动歌词字号',
+      prefs.melisma ? 20 : 18,
+      prefs.melisma ? 64 : 52,
+    ) +
+    toggleSetting('duet', '合唱分栏') +
+    toggleSetting('countdown', '前奏与间奏倒计时') +
+    toggleSetting('pseudoTiming', '逐行歌词估算逐字时间') +
     selectSetting('lift', '逐字抬升', { word: '按词', char: '按字', off: '关闭' }) +
     toggleSetting('longPressShare', '长按歌词分享') +
     toggleSetting('tapSeek', '点击歌词定位（全屏动效双击）') +
@@ -774,8 +784,10 @@ function lyricSettings() {
     toggleSetting('roma', '罗马音') +
     toggleSetting('systemLyrics', '窗口标题与系统播放信息显示歌词') +
     toggleSetting('notifyLyrics', 'Windows 歌词通知（需系统支持）') +
-    slider('lyricSize', '字号', 18, 52) +
-    slider('offset', '提前量（毫秒）', -4000, 4000, 50) +
+    slider('translationScale', '译文字号比例', 0.4, 1, 0.05) +
+    slider('translationAlpha', '译文不透明度', 0.1, 1, 0.05) +
+    slider('offset', '提前量（毫秒）', -4000, 5000, 50) +
+    toggleSetting('timedOffset', '逐字歌词也应用提前量') +
     slider('opacity', '桌面歌词底色', 0.1, 1, 0.05) +
     skySettings() +
     '<div class="pvSettings">' +
@@ -1052,8 +1064,38 @@ function settingsChange(e) {
     }
     if (pref === 'sink' && ctx) ctx.setSinkId(el.value).catch(problem);
     applyTheme();
-    if (['word', 'lift', 'roma', 'translate', 'pv', 'pvEngine', 'style'].includes(pref)) redrawLines();
-    else if (pref.startsWith('sky') || ['offset', 'lyricSize', 'pvSpeed', 'pvPower'].includes(pref))
+    if (pref === 'melisma') {
+      if (preferences.open) refreshSettings();
+      else if (dialog.open) actions.style();
+    }
+    if (
+      [
+        'word',
+        'lift',
+        'roma',
+        'translate',
+        'pv',
+        'pvEngine',
+        'style',
+        'duet',
+        'melisma',
+        'pseudoTiming',
+      ].includes(pref)
+    )
+      redrawLines();
+    else if (
+      pref.startsWith('sky') ||
+      [
+        'offset',
+        'lyricSize',
+        'flowSize',
+        'translationScale',
+        'countdown',
+        'timedOffset',
+        'pvSpeed',
+        'pvPower',
+      ].includes(pref)
+    )
       syncLyrics(true);
     if (pref === 'backdrop' || pref === 'blur') backdrop.change(imgUrl(cover(nowTrack()), 800));
     barState();

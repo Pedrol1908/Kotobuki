@@ -17,7 +17,7 @@ const lyricStage = (() => {
     field = [],
     serial = 0;
   function currentMode() {
-    if (!immersiveOpen || sideMode !== 'lyrics' || isMini() || !lyrics.length) return '';
+    if (!immersiveOpen || sideMode !== 'lyrics' || isMini() || !lyrics.length || lyrics[0].plain) return '';
     if (prefs.style === 'pv') return textPV.enabled() ? 'pv' : '';
     return ['eva', 'skyline'].includes(prefs.style) ? prefs.style : '';
   }

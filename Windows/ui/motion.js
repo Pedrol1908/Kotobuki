@@ -35,6 +35,28 @@ const motion = (() => {
   const changing = spring(1, 100, 18, 0.81);
   document.documentElement.style.setProperty('--line-curve', changing);
   const catchUp = spring(2, 260, 50, 0.94);
+  const flowSprings = new Map();
+  // The new desktop profile uses a 0.55 s response at 0.75 bounce.
+  // Count wrapped primary rows and give subtitle rows less visual weight.
+  function flowCurve(row) {
+    const rows = (el) =>
+      Math.max(1, Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight)));
+    const weight = Math.min(
+      3.2,
+      rows(row.firstElementChild) +
+        Array.from(row.children)
+          .filter((n) => n.tagName === 'SMALL')
+          .reduce((sum, n) => sum + rows(n) * 0.45, 0),
+    );
+    if (!flowSprings.has(weight)) {
+      const response = 0.55 * (0.86 + 0.1 * (weight - 1)),
+        speed = 0.5 / response;
+      const damping = 15 * speed * (1 - 0.55 * 0.45 ** 2);
+      const seconds = 12.6 / damping;
+      flowSprings.set(weight, [spring(0.9, 90 * speed * speed, damping, seconds), seconds * 1000]);
+    }
+    return flowSprings.get(weight);
+  }
   function timedCurve(seconds) {
     const f = clamp((seconds - 0.2) / 0.55);
     const w = (2 * Math.PI) / (0.48 + 0.27 * f);
@@ -149,16 +171,18 @@ const motion = (() => {
   // The scroll offset owns hit testing and keyboard/wheel accessibility.
   // Apply the inverse movement to each visible row, then spring it to zero.
   // Never read back all row rectangles on every audio frame.
-  function focus(box, index, force, manual) {
+  function focus(box, index, force, manual, reason = '') {
     const row = box.children[Math.max(index, 0)];
     if (!row || !box.clientHeight) return;
     const previous = box.focusIndex;
     const compact = !!box.closest('#panel,#miniPanel');
     const apple = prefs.style === 'apple';
+    const flow = apple && prefs.melisma;
     const height = box.clientHeight,
       top = box.scrollTop;
     let anchor = (height - row.offsetHeight) / 2;
-    if (apple && compact) anchor = Math.min(69.734375, height * 0.24);
+    if (flow) anchor = height * 0.35 - row.offsetHeight / 2;
+    else if (apple && compact) anchor = Math.min(69.734375, height * 0.24);
     else if (apple && innerWidth > 710) {
       const center = parseFloat($('#immersive').style.getPropertyValue('--cover-center'));
       anchor = Math.max(0, center - $('#stage').offsetTop - row.offsetHeight / 2);
@@ -169,7 +193,9 @@ const motion = (() => {
     const delta = dest - top;
     if (Math.abs(delta) < 0.5 && !force) return;
     const canMove = previous != null && !reduce.matches && Math.abs(delta) >= 0.5;
-    if (!canMove || !apple) {
+    if (!canMove || !apple || (flow && reason === 'seek')) {
+      if (flow && force)
+        for (const a of box.getAnimations({ subtree: true })) if (a.id === 'cascade') a.cancel();
       box.scrollTo({
         top: dest,
         behavior: canMove && !force && prefs.style === 'eva' ? 'smooth' : 'instant',
@@ -178,11 +204,13 @@ const motion = (() => {
     }
     const old = lyrics[previous],
       next = lyrics[index];
-    const [curve, duration] = force
-      ? [catchUp, 940]
-      : old?.timed && next?.timed
-        ? timedCurve((next.at - old.at - old.len) / 1000)
-        : [changing, 810];
+    const [curve, duration] = flow
+      ? flowCurve(row)
+      : force
+        ? [catchUp, 940]
+        : old?.timed && next?.timed
+          ? timedCurve((next.at - old.at - old.len) / 1000)
+          : [changing, 810];
     const step = compact ? (delta < 0 ? 10 : 20) : delta < 0 ? 25 : 50;
     const far = Math.abs(delta) > height;
     const low = Math.min(far ? dest : top, dest),
@@ -192,12 +220,32 @@ const motion = (() => {
     while (first > 0 && box.children[first].offsetTop > low) first--;
     while (last + 1 < box.children.length && box.children[last + 1].offsetTop < high) last++;
     const rows = [];
+    let lag = 0,
+      increment = 50;
     for (let i = first; i <= last; i++) {
       const line = box.children[i];
       const ongoing = slots.get(line)?.has('cascade');
       const y = ongoing ? parseFloat(getComputedStyle(line).translate.split(' ')[1]) || 0 : 0;
       const order = delta < 0 ? last - i : i - (previous >= first && previous <= last ? previous : first);
-      rows.push([line, y, Math.max(0, order - 1) * step]);
+      let delay = Math.max(0, order - 1) * step;
+      if (flow) {
+        if (reason === 'tap') {
+          const exit = Math.max(0, i - first) * 18;
+          delay =
+            delta < 0
+              ? Math.min(600, (last - i) * 30)
+              : i < index
+                ? Math.min(70, exit)
+                : Math.min(550, Math.min(80, (index - first) * 18) + (i - index) * 55);
+        } else {
+          delay = lag;
+          if (line.offsetTop + line.offsetHeight >= dest) {
+            lag += increment;
+            if (i >= index) increment /= 1.05;
+          }
+        }
+      }
+      rows.push([line, y, delay]);
     }
     box.scrollTop = dest;
     const shift = far ? Math.sign(delta) * height * 0.33 : box.scrollTop - top;
@@ -208,7 +256,7 @@ const motion = (() => {
         [{ translate: '0px ' + (shift + y) + 'px' }, { translate: '0px 0px' }],
         duration,
         curve,
-        force ? Math.min(85, delay) : delay,
+        force && reason !== 'tap' ? Math.min(85, delay) : delay,
       );
     }
   }
@@ -252,7 +300,7 @@ const motion = (() => {
   }
   function interlude(el, pos, start, end) {
     const gap = end - start;
-    const visible = gap >= 4500 && pos >= start && pos < end - 300;
+    const visible = prefs.countdown && gap >= 4500 && pos >= start && pos < end - 300;
     if (!visible) {
       if (!el.hidden) el.hidden = true;
       return;

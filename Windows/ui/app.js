@@ -96,6 +96,7 @@ const artist = (t) =>
   t?.description ||
   '';
 const album = (t) => t?.al || t?.album || {};
+const marked = (t, fallback = '') => (t?.mark & 1048576 ? '🅴 ' : '') + (t?.name || fallback);
 const dur = (t) => (t?.dt || t?.duration || 0) / 1000;
 const fmt = (x) => {
   x = Math.max(0, Math.floor(x || 0));
@@ -143,12 +144,20 @@ const defaults = {
   cache: 0,
   awake: false,
   style: 'apple',
+  melisma: true,
+  flowSize: 27,
+  translationScale: 0.65,
+  translationAlpha: 0.9,
+  duet: true,
+  pseudoTiming: false,
+  timedOffset: false,
+  countdown: true,
   lift: 'word',
   glow: true,
   word: true,
   translate: true,
-  roma: false,
-  offset: 0,
+  roma: true,
+  offset: 200,
   lyricSize: 29,
   blur: true,
   backdrop: 'mesh',
@@ -272,9 +281,9 @@ function persist(now = false) {
   }
   const state = {
     prefs: { ...prefs, ...togetherRoom.saved },
-    queue,
+    queue: queue.map(snapshotTrack),
     current,
-    historyList,
+    historyList: historyList.map(snapshotTrack),
     recentStarts,
     counts,
     searches,
@@ -284,6 +293,11 @@ function persist(now = false) {
     .catch(() => {})
     .then(() => rpc('save', { state }))
     .catch(problem));
+}
+function snapshotTrack(t) {
+  if (!t.local) return t;
+  const { lyrics, lyricData, ...track } = t;
+  return track;
 }
 function modal(title, html, wide = false) {
   modalId++;
@@ -329,6 +343,7 @@ function nav() {
   const parent = [route, ...historyPages.slice().reverse()].find((r) => Object.hasOwn(navItems, r.name));
   const active = route.name === 'messages' ? 'messages' : parent?.name || 'home';
   $('#messageTools').hidden = true;
+  $('#localTools').hidden = route.name !== 'local';
   $('#search').hidden = route.name !== 'search';
   if (route.name === 'search') {
     const select = $('#searchSource');
@@ -410,6 +425,7 @@ async function render(r, backwards = false) {
     if (seq !== pageToken) return;
     page.innerHTML = html;
     if (r.name === 'messages') messages.mount();
+    if (r.name === 'local') localMusic.mount();
     markPlaying();
     $('main').scrollTop = r.scroll || 0;
     if (r.name === 'downloads') showJobs();
@@ -514,7 +530,8 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (isMini()) return;
     if (immersiveOpen) full(false);
-    if (route.name === 'search') $('#query').focus();
+    if (route.name === 'local' && $('#localQuery')) $('#localQuery').focus();
+    else if (route.name === 'search') $('#query').focus();
     else dispatch('nav', 'search');
     return;
   }
@@ -571,6 +588,10 @@ function applyTheme() {
   document.documentElement.dataset.theme = prefs.theme;
   document.documentElement.style.setProperty('--size', prefs.lyricSize + 'px');
   document.documentElement.style.setProperty('--size-factor', prefs.lyricSize / defaults.lyricSize);
+  document.documentElement.style.setProperty('--flow-size', prefs.flowSize + 'px');
+  document.documentElement.style.setProperty('--translation-size', prefs.translationScale + 'em');
+  document.documentElement.style.setProperty('--translation-alpha', prefs.translationAlpha);
+  document.body.classList.toggle('melisma', prefs.melisma && prefs.style === 'apple');
   document.documentElement.style.setProperty('--opacity', prefs.opacity);
   document.body.classList.toggle('moving', prefs.blur);
   document.body.classList.toggle('glow', prefs.glow);
@@ -585,8 +606,15 @@ async function boot() {
   const data = await rpc('init');
   version = data.version;
   tracks = data.tracks;
+  if (!overlay) await localMusic.load();
   const st = data.state || {};
   prefs = { ...structuredClone(defaults), ...st.prefs };
+  // Migrate an existing user's size, timing and word choices once.
+  if (st.prefs && !Object.hasOwn(st.prefs, 'melisma')) {
+    if (st.prefs.lyricSize && st.prefs.lyricSize !== 29) prefs.flowSize = Math.max(20, st.prefs.lyricSize);
+    prefs.timedOffset = true;
+    prefs.pseudoTiming = true;
+  }
   prefs.fade = Math.min(20, Math.max(3, prefs.fade));
   for (const s of data.sources || []) registerSource(s);
   if (!Object.hasOwn(sources, prefs.source)) prefs.source = 'netease';

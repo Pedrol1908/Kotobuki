@@ -1,6 +1,6 @@
 [package]
 name = "kotobuki"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "MeloX for Windows"
@@ -23,6 +23,9 @@ num-bigint = "0.4"
 hex = "0.4"
 qrcode = {version = "0.14", default-features = false, features = ["svg"]}
 lofty = "0.22"
+symphonia = { version = "0.6.1", default-features = false, features = ["aiff", "pcm", "isomp4", "alac"] }
+ape-decoder = "0.3.2"
+wavicle = { version = "0.2.0", default-features = false, features = ["decode"] }
 webview2-com = "=0.38.2"
 windows-core = "0.61"
 windows = { version = "0.61", features = [

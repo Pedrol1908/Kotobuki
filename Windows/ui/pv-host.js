@@ -26,6 +26,7 @@ const textPV = (() => {
       prefs.style === 'pv' &&
       !isMini() &&
       !!lyrics.length &&
+      !lyrics[0].plain &&
       enabled()
     );
   }
@@ -114,8 +115,11 @@ const textPV = (() => {
         if (elapsed > budget * 1.7) late = Math.max(0, late) + 1;
         else if (elapsed < budget * 0.65) late = Math.min(0, late) - 1;
         else late = 0;
-        if (late >= 2) {
-          pixelRatio = Math.max(0.8, (pixelRatio || devicePixelRatio) * 0.78);
+        if (late >= 2 || elapsed > budget * 3.5) {
+          pixelRatio = Math.max(
+            0.8,
+            (pixelRatio || devicePixelRatio) * (elapsed > budget * 3.5 ? 0.64 : 0.78),
+          );
           late = 0;
         } else if (pixelRatio && late <= -90) {
           pixelRatio = pixelRatio * 1.2 < devicePixelRatio ? pixelRatio * 1.2 : 0;

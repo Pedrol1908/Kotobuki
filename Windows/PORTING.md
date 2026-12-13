@@ -1,6 +1,6 @@
 # Windows 功能核对
 
-核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。0.6.0 的账号、下载和分享见[功能与验证范围](ACCOUNT.md)，0.5.0 的文字 PV 见[独立组件与许可](TextPV/README.md)，0.4.0 的音频更新见[音频移植说明](AUDIO.md)。界面详见[桌面布局对照](LAYOUT.md)和[动效验证方法](MOTION.md)。
+核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。0.7.0 的本地曲库、离线解码和恢复另见[本地功能清单](LOCAL.md)。新版与旧版歌词对照见[动画核对](MOTION.md)。0.6.0 的账号、下载和分享见[功能与验证范围](ACCOUNT.md)，0.5.0 的文字 PV 见[独立组件与许可](TextPV/README.md)，0.4.0 的音频更新见[音频移植说明](AUDIO.md)。界面详见[桌面布局对照](LAYOUT.md)和[动效验证方法](MOTION.md)。
 
 - **已实测** 表示至少验证了表中所列路径。实际测量值和范围以每行说明为准。
 - **部分验证** 包括模拟数据测试，表示还有账号、服务、设备或交互没有覆盖。
@@ -8,7 +8,7 @@
 - Rust 文件位于 [src](src/)，前端位于 [ui](ui/)。集成测试见 [smoke.js](tests/smoke.js)。本版的实际结果随 GitHub Release 提供。
 - 上游 `NeteaseDirectClient`、`NeteaseAPI`、`NeteaseSocialAPI` 和 `NeteaseListenTogetherAPI` 对应 [net.rs](src/net.rs)、[catalog.js](ui/catalog.js)、[social.js](ui/social.js)、[messages.js](ui/messages.js) 及 [together.js](ui/together.js)。构建时从 Swift 文件提取允许的接口路径，动态资源 ID 限于十进制。Windows 另有歌手列表兼容请求和音频指纹、登录、云盘上传等专用通道。
 
-0.6.0 的 166 项中，43 项实测了表中所列路径，87 项仅部分验证，另有 10 项替代实现、9 项 Windows 对应功能和 17 项 Apple 专属功能。模拟账号测试不会向网易云发起真实写入。
+0.7.0 的 166 项中，43 项实测了表中所列路径，87 项仅部分验证，另有 10 项替代实现、9 项 Windows 对应功能和 17 项 Apple 专属功能。模拟账号测试不会向网易云发起真实写入。
 
 | 序号 | 上游功能 | 状态 | 主要实现 | 核对说明 |
 | ---: | --- | --- | --- | --- |
@@ -121,7 +121,7 @@
 | 107 | 专辑批量下载 | 部分验证 | library/transfers.rs、downloads.js、catalog.js | 共用整页和多选下载队列。隔离样本已测，未下载真实整张列表。 |
 | 108 | 排行榜批量下载 | 部分验证 | library/transfers.rs、downloads.js、catalog.js | 共用整页和多选下载队列。隔离样本已测，未下载真实整张列表。 |
 | 109 | 多档下载音质 | 部分验证 | library/transfers.rs、downloads.js、catalog.js | 自检样本经过三并发下载队列、索引和离线播放。实际账号授权与会员音质待验。 |
-| 110 | 离线播放 | 已实测 | library.rs、server.rs | 本地 WAV 和包内 WAV 的离线解析、解码与播放。 |
+| 110 | 离线播放 | 已实测 | library.rs、library/decode.rs、server.rs | 本地 WAV、FLAC、AIFF、ALAC、WavPack、APE 及包内 WAV 的隔离样本播放。APE 为静音样本。[限制](LOCAL.md) |
 | 111 | 按播放次数自动缓存 | 部分验证 | player.js、downloads.js | 模拟超过阈值的缓存请求，验证独立音质和文件写入。线上权限待验。 |
 | 112 | 下载任务管理 | 已实测 | library/transfers.rs、downloads.js | 用隔离音频验证并发、字节进度、取消、重试和旧请求失效。任务状态不跨重启。 |
 | 113 | 本地下载管理 | 已实测 | library/transfers.rs、downloads.js | 实测修复失效条目、索引写入失败回滚和清理隔离样本。未清空用户下载。 |
@@ -129,8 +129,8 @@
 | 115 | YRC 官方逐字歌词 | 已实测 | player.js | 多时间戳 LRC、YRC、译文对齐，逐行时间可生成估算字级时间。 |
 | 116 | 伪逐字歌词 | 已实测 | player.js | 多时间戳 LRC、YRC、译文对齐，逐行时间可生成估算字级时间。 |
 | 117 | 翻译歌词 | 已实测 | player.js | 多时间戳 LRC、YRC、译文对齐，逐行时间可生成估算字级时间。 |
-| 118 | 罗马音歌词 | 已实测 | player.js、style.css | 模拟时间轴验证罗马音对齐及从天际切回流动歌词后的显示。 |
-| 119 | Apple Music 样式歌词 | 已实测 | motion.js、player.js、style.css | 正反向逐行弹簧、时间轴高亮、长音膨胀和手动滚动后跟随。 |
+| 118 | 罗马音歌词 | 已实测 | player.js、style.css | 验证 TTML 罗马音及从天际切回流动歌词后的显示。 |
+| 119 | Apple Music 样式歌词 | 已实测 | motion.js、player.js、style.css | 分别测试新版 35% 定位、对唱与伴唱、逐行弹簧及旧版封面中心定位、长音和恢复跟随。 |
 | 120 | EVA 样式歌词 | 部分验证 | eva.js、lyric-stage.js | 四类 14 种版式、思源宋体、译文及下句双击定位。Windows 字形与缩放边界不同。 |
 | 121 | 文字 PV 歌词 | 部分验证 | TextPV、pv-host.js、pv.rs | 可选非商用组件读取原始 18 套模板并验证 18 套的像素变化。部分合成与轨迹有差异。纯 EXE 内置 18 种 CSS 基础动效。 |
 | 122 | 全屏天际歌词 | 部分验证 | lyric-stage.js、backdrop.js | 居中、下句预览、封面取色、环境文字和漂移。实测末句、切换和减少动画，随机位置与原生合成有差异。 |

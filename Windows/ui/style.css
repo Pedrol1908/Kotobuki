@@ -2166,6 +2166,97 @@ body:not([data-lift='off']) .line.active .lit {
 #panel .line.active .lit {
   --lift: -2px;
 }
+/* DesktopPlaybackPositionedLyricsView selects the new surface by default.
+   Only legacy rows follow the artwork center and width breakpoints. */
+.melisma :is(#fullLines, #panel, #miniPanel) .lines .line {
+  padding: 0.4em 20px;
+  font-size: var(--flow-size);
+  font-weight: 600;
+  line-height: 1.26;
+  transition:
+    opacity 0.25s,
+    filter 0.12s,
+    transform 0.85s var(--line-curve);
+}
+.melisma .line > span,
+.melisma .line > small {
+  display: block;
+  white-space: pre-wrap;
+}
+.melisma .line small {
+  font-size: var(--translation-size);
+  opacity: var(--translation-alpha);
+  font-weight: 400;
+}
+.melisma .line > span.backing,
+.line > span.backing {
+  display: none;
+}
+.line.active > span.backing {
+  display: block;
+  font-size: 0.7em;
+  opacity: 0.86;
+  margin-top: 0.43em;
+}
+.melisma #fullLines .lines .line:not(.active),
+.melisma :is(#panel, #miniPanel) .lines .line:not(.active) {
+  opacity: 0.58;
+  transform: none;
+}
+.melisma.playing :is(#fullLines, #panel, #miniPanel) .lines:not(.reading) .line:not(.active) {
+  transform: scale(0.97);
+}
+.melisma:not(.playing) #fullLines .lines .line:not(.active),
+.melisma #panel .lines .line:not(.active),
+.melisma .lines.plain .line {
+  filter: none !important;
+}
+.melisma.playing #miniPanel .lines:not(.reading) .line:not(.active) {
+  filter: blur(3px);
+}
+.lines.duet .line > :is(span, small) {
+  max-width: 88%;
+}
+.lines.duet .line.flipped {
+  text-align: right;
+  transform-origin: right center;
+}
+.lines.duet .line.flipped > * {
+  margin-left: auto;
+  display: block;
+}
+.lines.duet .line.flipped:not(.active) > .backing {
+  display: none;
+}
+.lines.plain::before,
+.lines.plain::after {
+  height: 35px;
+}
+.lines.plain .line {
+  filter: none !important;
+  transform: none !important;
+  opacity: 0.9 !important;
+  cursor: text;
+}
+@container lyrics (width > 500px) {
+  .melisma #fullLines .lines .line {
+    padding-inline: 1em;
+  }
+  .melisma #fullLines .line > :is(span, small) {
+    max-width: calc(100% - 0.4em);
+    text-wrap: balance;
+  }
+  .melisma #fullLines .duet .line > :is(span, small) {
+    max-width: calc(85% - 0.2em);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .melisma .lines .line,
+  .melisma .lines .lit {
+    filter: none !important;
+    transform: none !important;
+  }
+}
 .countdown {
   display: flex;
   gap: 11px;

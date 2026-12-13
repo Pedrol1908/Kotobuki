@@ -84,7 +84,14 @@ function paint(canvas, s) {
     ].join(':');
     const seed = seedHash(key + (s.previous || '') + template.style);
     const tables = template.effects.map((_, i) => randomTable(seed + BigInt(i) * 0xd1b54a32d192ed03n));
-    line = { id, p, tables, letters: characters(s.text), prev: characters(s.previous || '') };
+    line = {
+      id,
+      p,
+      tables,
+      letters: characters(s.text),
+      prev: characters(s.previous || ''),
+      glyphs: new Map(),
+    };
   }
   const { letters, prev, tables, p } = line;
   const n = letters.length,
@@ -195,6 +202,32 @@ function paint(canvas, s) {
         lw,
       );
     }
+  }
+  // Reuse the outlined CJK glyph as the crayon rotates. Rasterize only the
+  // ink, leaving particles, angles and offsets on the original audio clock.
+  function crayonGlyph(ch, a, b, f, ink, family, width) {
+    const side = Math.ceil(f * 1.65);
+    const pixels = Math.min(384, Math.ceil(side * dpr));
+    const key = JSON.stringify([ch, family, ink, width, pixels]);
+    let tile = line.glyphs.get(key);
+    if (!tile) {
+      tile = document.createElement('canvas');
+      tile.width = tile.height = pixels;
+      const ctx = tile.getContext('2d');
+      ctx.scale(pixels / side, pixels / side);
+      ctx.font = '800 ' + f + 'px ' + weightOf(family);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeStyle = p.secondary;
+      ctx.fillStyle = ink;
+      ctx.lineWidth = width;
+      ctx.lineJoin = 'round';
+      ctx.strokeText(ch, side / 2, side / 2);
+      ctx.fillText(ch, side / 2, side / 2);
+      if (line.glyphs.size >= 48) line.glyphs.delete(line.glyphs.keys().next().value);
+      line.glyphs.set(key, tile);
+    }
+    c.drawImage(tile, a - side / 2, b - side / 2, side, side);
   }
   c.save();
   fill(0, 0, w, h, p.background);
@@ -430,11 +463,7 @@ function paint(canvas, s) {
               (R(k + 11) < g.swingProb ? sin(t + i) * 0.2 * power : 0);
             at(a, b, rotation, () => {
               const offset = R(k + 3) < g.offsetProb ? g.maxOffsetPx : 0;
-              text(ch, S(k + 4) * offset, S(k + 5) * offset, f, ink, {
-                family,
-                outline: p.secondary,
-                lineWidth: g.outlineLineWidth,
-              });
+              crayonGlyph(ch, S(k + 4) * offset, S(k + 5) * offset, f, ink, family, g.outlineLineWidth);
               for (let j = 0; j < 5; j++) {
                 const ang = TAU * R(k + 20 + j),
                   dist = f * (0.36 + 0.25 * R(k + 30 + j)),

@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde_json::{json, Value as V};
 use std::{
-    fs::{self, File},
+    fs,
     io::{Cursor, Read, Seek, SeekFrom},
     path::PathBuf,
     sync::Arc,
@@ -104,6 +104,27 @@ impl App {
             }
             "list" => Ok(self.library.list()),
             "scan" => self.library.scan(desktop::pick(p["folder"] == true)?),
+            "refreshLocal" => self.library.refresh(),
+            "cancelScan" => Ok(self.library.cancel_scan()),
+            "removedLocal" => Ok(self.library.removed()),
+            "revealLocal" if !self.test => {
+                let path = self.library.file(key)?;
+                desktop::open(&path.parent().context("找不到文件夹")?.to_string_lossy())?;
+                Ok(V::Null)
+            }
+            "setRemoved" => {
+                let ids = p["ids"]
+                    .as_array()
+                    .context("请选择歌曲")?
+                    .iter()
+                    .filter_map(V::as_str)
+                    .collect::<Vec<_>>();
+                self.library.set_removed(&ids, p["removed"] == true)
+            }
+            "importLyrics" => self
+                .library
+                .attach_lyrics(key, desktop::pick_lyrics()?.first()),
+            "localCollection" => self.library.collection(p.get("value")),
             "remove" => self.library.remove(key),
             "prepareDownload" => self.library.prepare_download(key),
             "download" if self.test => self.library.sample_download(
@@ -173,8 +194,7 @@ impl App {
     fn media(&self, route: &str, range: Option<&str>) -> Result<Reply> {
         let mut headers = vec![hdr("Accept-Ranges", "bytes")];
         if let Some(id) = route.strip_prefix("file/") {
-            let path = self.library.file(id)?;
-            let mut f = File::open(&path)?;
+            let (mut f, path) = self.library.playback_file(id)?;
             let size = f.metadata()?.len();
             let mime = match path
                 .extension()
@@ -184,7 +204,10 @@ impl App {
                 .as_str()
             {
                 "flac" => "audio/flac",
-                "mp4" | "m4a" => "audio/mp4",
+                "mp4" | "m4a" | "alac" => "audio/mp4",
+                "aiff" | "aif" => "audio/aiff",
+                "wv" => "audio/x-wavpack",
+                "ape" => "audio/ape",
                 "aac" => "audio/aac",
                 "ogg" | "opus" => "audio/ogg",
                 "wav" => "audio/wav",
@@ -310,6 +333,9 @@ impl App {
             "automix.js" => bytes(include_bytes!("../ui/automix.js"), js),
             "player.js" => bytes(include_bytes!("../ui/player.js"), js),
             "catalog.js" => bytes(include_bytes!("../ui/catalog.js"), js),
+            "collection.js" => bytes(include_bytes!("../ui/collection.js"), js),
+            "collection.css" => bytes(include_bytes!("../ui/collection.css"), "text/css"),
+            "synced.js" => bytes(include_bytes!("../ui/synced.js"), js),
             "together.js" => bytes(include_bytes!("../ui/together.js"), js),
             "messages.js" => bytes(include_bytes!("../ui/messages.js"), js),
             "social.js" => bytes(include_bytes!("../ui/social.js"), js),

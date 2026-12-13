@@ -104,6 +104,179 @@
       assert(!queue.length && current === -1, '清空播放队列');
     });
     await save();
+    await group('本地无损音频', async () => {
+      for (const format of ['AIFF', 'ALAC', 'WV', 'APE', 'FLAC']) {
+        const t = tracks.find((s) => s.local && s.format === format && s.name.startsWith('Codec-'));
+        assert(t, '扫描识别 ' + format);
+        const file = await fetch('file/' + t.id, { headers: { Range: 'bytes=0-3' } });
+        assert(
+          file.status === 206 && (await file.text()) === (format === 'FLAC' ? 'fLaC' : 'RIFF'),
+          format + ' 字节范围与音频封装',
+        );
+        await playSet([t]);
+        await until(() => audio.currentTime > 0.05);
+        await toggle(false);
+        seek(0.65);
+        await until(() => !audio.seeking);
+        assert(
+          near(audio.duration, 1, 0.015) && near(audio.currentTime, 0.65, 0.02),
+          format + ' 实际解码与暂停后跳转',
+        );
+      }
+      clearQueue();
+    });
+    await group('Mac 本地音乐库', async () => {
+      const original = tracks.slice();
+      const t = tracks.find((t) => t.local && t.dt === 4000);
+      const put = (selector, value) => {
+        const input = $(selector);
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      try {
+        const scan = await rpc('refreshLocal');
+        assert(scan.scanned >= 2 && scan.updated === 0, '本地增量扫描跳过未变化的文件');
+        tracks = Array.from({ length: 12 }, (_, i) => ({
+          ...t,
+          id: 'lc' + i,
+          name: `测试曲目 ${i + 1}`,
+          year: 1998 + i * 3,
+          genre: i % 2 ? '流行' : '民谣',
+          format: i % 2 ? 'WAV' : 'FLAC',
+          track: (i % 2) + 1,
+          ar: [{ name: '演唱者 ' + (Math.floor(i / 4) + 1) }],
+          al: { name: '专辑 ' + (Math.floor(i / 2) + 1), picUrl: 'logo.png' },
+        }));
+        await go('local');
+        await wait(450);
+        assert(
+          $$('.localItem').length === 3 &&
+            $$('.localFacets>div').length === 3 &&
+            near(rect('.localFacets').height, 180) &&
+            near(rect('.localHead .tabs').width, 180),
+          '歌手封面墙、180 高三栏和分段控件',
+        );
+        assert(
+          hit('#localQuery') && hit('[data-a=localToggle][data-v=browser]') && hit('.localItem .localArt'),
+          '曲库搜索、工具栏和封面可点击',
+        );
+        await shot('artists-local');
+        $('.localItem').click();
+        assert($$('.localItem').length === 2 && $('.localDetail'), '歌手进入专辑');
+        $('.localItem').click();
+        assert(playingList.length === 2 && $('.localItem[data-id]'), '专辑按曲序展开');
+        actions.localBack();
+        actions.localMode('songs');
+        actions.localFilter('owner:1');
+        assert(
+          playingList.length === 4 && $$('.localFacets>div:last-child [data-a=localFilter]').length === 2,
+          '选择专辑艺术家联动专辑列表',
+        );
+        actions.localClear('');
+        actions.localToggle('layout');
+        actions.localColumn('genre');
+        actions.localSort('track');
+        assert(
+          $$('.localColumns button').length === 9 &&
+            near(rect('.localColumns button').width, 64) &&
+            playingList[0].track === 1,
+          '歌曲表格、自定义列宽和曲序排序',
+        );
+        await shot('local-table');
+        const scroller = $('.localScroll');
+        scroller.scrollTo(70, 60);
+        const savedXY = [scroller.scrollLeft, scroller.scrollTop];
+        localMusic.visibility(true);
+        assert(!$('.localItem') && playingList.length === 12, '最小化释放曲库可视内容并保留队列来源');
+        localMusic.visibility(false);
+        assert(
+          $$('.localItem').length === 12 &&
+            near($('.localScroll').scrollLeft, savedXY[0]) &&
+            near($('.localScroll').scrollTop, savedXY[1]),
+          '曲库恢复滚动位置',
+        );
+        put('#localQuery', '民谣 flac');
+        await wait(350);
+        assert(
+          playingList.length === 6 && playingList.every((s) => s.genre === '民谣'),
+          '流派与格式组合检索',
+        );
+        put('#localQuery', '');
+        $('#localQuery').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        const first = playingList[0];
+        localMusic.manage(first);
+        actions.localOp('favorite');
+        await actions.localSource('favorites');
+        assert(playingList.length === 1 && playingList[0].id === first.id, '歌曲收藏与仅显示收藏');
+        await actions.localSource('all');
+        localMusic.manage(first);
+        await actions.localRate(5);
+        assert(
+          localMusic.matches(first, { field: 'rating', op: 'between', value: 4, upper: 5 }, Date.now()) &&
+            !localMusic.valid({ field: 'rating', op: 'atLeast', value: 6 }),
+          '评分范围与无效条件',
+        );
+        localMusic.manage(first);
+        actions.localEdit('add');
+        put('#listName', '本地样例');
+        await actions.localSave();
+        assert(playingList.length === 1 && playingList[0].id === first.id, '本地歌单建单和选曲');
+        actions.localEdit('smart');
+        put('#listName', '民谣精选');
+        actions.localRule('add');
+        put('.smartRule:last-child [data-rule=field]', 'genre');
+        put('.smartRule:last-child [data-rule=value]', '民谣');
+        await shot('smart-list');
+        await actions.localSave();
+        const saved = await rpc('localCollection');
+        assert(
+          saved.lists.length === 2 &&
+            saved.lists[1].rules.length === 2 &&
+            playingList.length === 6 &&
+            saved.stats[first.id].rating === 5,
+          '智能列表按全部条件匹配，歌单与评分写入本地文件',
+        );
+        const media = { currentTime: 0, duration: 8, playbackRate: 1, paused: false };
+        const stats = localMusic.playback(tracks[3], media),
+          now = performance.now();
+        media.currentTime = 6;
+        stats(true, now);
+        assert(
+          localMusic.matches(tracks[3], { field: 'lastPlayedAt', op: 'unknown' }, Date.now()),
+          '跳转不会算作有效播放',
+        );
+        media.currentTime = 0;
+        stats(true, now + 1);
+        media.currentTime = 4.1;
+        stats(false, now + 4101);
+        media.currentTime = 6;
+        stats(false, now + 6001);
+        assert(
+          localMusic.matches(tracks[3], { field: 'playCount', op: 'equals', value: 1 }, Date.now()) &&
+            localMusic.matches(tracks[3], { field: 'lastPlayedAt', op: 'withinDays', value: 1 }, Date.now()),
+          '半曲阈值、去重和最近播放条件',
+        );
+        await actions.localSource('all');
+        await actions.localMode('artists');
+        await localMusic.save();
+        await rpc('setRemoved', { ids: [t.id], removed: true });
+        assert(
+          !(await rpc('list')).some((s) => s.id === t.id) &&
+            (await rpc('removedLocal')).some((s) => s.id === t.id),
+          '移除后保留恢复入口',
+        );
+      } finally {
+        if (dialog.open) dialog.close();
+        await rpc('setRemoved', { ids: [t.id], removed: false });
+        tracks = original;
+        await actions.localSource('all');
+        await actions.localMode('artists');
+      }
+      assert(
+        (await rpc('list')).some((s) => s.id === t.id) && (await fetch('file/' + t.id)).ok,
+        '恢复本地条目和原文件',
+      );
+    });
     await group('持续听歌识曲', async () => {
       const render = async (limit) => {
         const ctx = new OfflineAudioContext(1, 8000 * 12, 8000);
@@ -272,6 +445,9 @@
       }
     });
     await group('动画与定位', async () => {
+      const newRenderer = prefs.melisma;
+      prefs.melisma = false;
+      applyTheme();
       const track = tracks.find((x) => x.local && x.dt === 4000);
       const reduced = motion.reduce.matches;
       const metrics = (report.motion = { reduced });
@@ -491,8 +667,155 @@
         assert(!panel.hidden && !panel.inert && $('.queueList', panel), '侧栏收起时反向展开');
         side('');
       } finally {
+        prefs.melisma = newRenderer;
+        applyTheme();
         prefs.offset = 0;
         prefs.backdrop = 'mesh';
+        full(false);
+        side('');
+        clearQueue();
+      }
+    });
+    await group('新版桌面歌词与 TTML', async () => {
+      const saved = structuredClone(prefs);
+      try {
+        assert(
+          prefs.melisma && prefs.flowSize === 27 && prefs.roma && prefs.duet,
+          '桌面歌词默认采用新版模式与 27 号字',
+        );
+        const song = tracks.find((t) => t.local && t.dt === 4000);
+        await playSet([song]);
+        await until(() => lyrics.length && audio.currentTime > 0.04);
+        await toggle(false);
+        prefs.offset = 200;
+        seek(0.2);
+        full(true);
+        await wait(720);
+        const box = () => $('#fullLines .lines'),
+          active = () => $('.active', box());
+        const centered = () => {
+          const b = box().getBoundingClientRect(),
+            a = active()?.getBoundingClientRect();
+          return !!a && near(a.y + a.height / 2, b.y + b.height * 0.35, 2.1);
+        };
+        assert(
+          centered() && getComputedStyle(active()).fontSize === '27px' && near(lyricPosition(), 400),
+          '新版歌词 35% 焦点与逐行 200 毫秒提前量',
+        );
+        assert(!$('.active i', box()), '逐行歌词默认不生成伪逐字');
+        prefs.pseudoTiming = true;
+        redrawLines();
+        assert($('.active i', box()), '可开启逐行歌词估算时间');
+        const source = `<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="urn:local"><head><metadata>
+          <ttm:agent xml:id="v1" type="person"/><ttm:agent xml:id="v2" type="person"/>
+          <translation xml:lang="zh-Hans"><text for="L2">月光下的回声</text></translation>
+          </metadata></head><body><div>
+          <p begin="00:00.000" end="1s" ttm:agent="v1">星河在远处</p>
+          <p begin="1s" end="2.5s" ttm:agent="v2" itunes:key="L2"><span begin="1s" end="1.5s">Moonlit </span><span begin="1500ms" end="2.5s">echo</span><span ttm:role="x-roman">tsuki</span><span ttm:role="x-bg"><span begin="1.4s" end="2.1s">回声</span></span></p>
+          <p begin="2.5s" end="3.5s" ttm:agent="v1">明天见</p>
+          <p begin="3.5s" end="4s" ttm:agent="v2">再见</p>
+          </div></body></tt>`;
+        lyrics = decodeLyrics({ lrc: { lyric: source } });
+        const l = lyrics[1];
+        assert(
+          lyrics.length === 4 &&
+            l.flipped &&
+            l.text === 'Moonlit echo' &&
+            l.words[1].at === 1500 &&
+            l.background.text === '回声' &&
+            l.translation === '月光下的回声' &&
+            l.roma === 'tsuki',
+          'TTML 多声部、词时间、伴唱、译文与罗马音',
+        );
+        assert(
+          !timedText.parse('<!DOCTYPE tt><tt/>').length && !timedText.parse('<tt><p>').length,
+          '异常 TTML 不执行外部引用',
+        );
+        redrawLines();
+        seek(1.6);
+        await wait(150);
+        assert(
+          centered() &&
+            near(lyricPosition(), 1600) &&
+            getComputedStyle(active()).textAlign === 'right' &&
+            $('.backing i.lit', active()),
+          '逐字时钟、对唱右对齐与伴唱同步',
+        );
+        assert(
+          near(parseFloat(getComputedStyle($('small', active())).fontSize), 17.55, 0.1) &&
+            getComputedStyle(active()).paddingLeft === '20px',
+          '译文缩放 65% 和紧凑区水平内边距',
+        );
+        await shot('duet');
+        actions.line('0');
+        const taps = box()
+          .getAnimations({ subtree: true })
+          .filter((a) => a.id === 'cascade');
+        assert(
+          motion.reduce.matches ? !taps.length : taps.some((a) => a.effect.getTiming().delay === 30),
+          '反向点击歌词按 30 毫秒错开或遵从减少动画',
+        );
+        seek(2.8);
+        assert(
+          centered() &&
+            !box()
+              .getAnimations({ subtree: true })
+              .some((a) => a.id === 'cascade'),
+          '进度条跳转立刻取消旧换行动画',
+        );
+        lyrics = decodeLyrics({
+          lrc: { lyric: '[00:00]作词：示例\n[00:01]甲：第一句\n[00:02]乙：第二句\n[00:03]合：末句' },
+          yrc: {
+            lyric: '[1000,900](1000,900,0)第一句\n[2000,900](2000,900,0)第二句\n[3000,900](3000,900,0)末句',
+          },
+        });
+        assert(
+          lyrics.length === 3 && !lyrics[0].flipped && lyrics[1].flipped && !lyrics[2].flipped,
+          'LRC 角色分配到 YRC 并排除署名与合唱',
+        );
+        lyrics = parseLyric(
+          Array.from({ length: 14 }, (_, i) => `[${i * 500},500](${i * 500},500,0)第 ${i + 1} 句旋律`).join(
+            '\n',
+          ),
+        );
+        seek(0.1);
+        redrawLines();
+        audio.currentTime = 0.6;
+        syncLyrics();
+        const timings = box()
+          .getAnimations({ subtree: true })
+          .filter((a) => a.id === 'cascade')
+          .map((a) => a.effect.getTiming());
+        assert(
+          motion.reduce.matches
+            ? !timings.length
+            : timings.some((t) => near(t.delay, 50, 0.2)) &&
+                timings.some((t) => t.delay > 100 && t.delay < 150),
+          '新版普通换行递减错开与动态弹簧',
+        );
+        const ys = new Set();
+        for (let i = 0; i < 9; i++) {
+          ys.add(Math.round(active().getBoundingClientRect().y));
+          await wait(36);
+        }
+        report.motion.flowPositions = ys.size;
+        assert(motion.reduce.matches || ys.size >= 3, '新版歌词真实窗口换行有中间位置');
+        await wait(850);
+        assert(centered(), '新版弹簧收敛到歌词区域 35%');
+        await shot('melisma');
+        const raw = decodeLyrics({ lrc: { lyric: '第一行\n第二行' } });
+        assert(
+          raw.length === 2 && raw.every((l) => l.plain && !Number.isFinite(l.at)),
+          '未定时歌词保留可读文本',
+        );
+        assert(
+          marked({ name: '示例', mark: 1048576 }) === '🅴 示例' &&
+            marked({ name: '示例', mark: 1 }) === '示例',
+          '歌曲和专辑区分露骨内容标志',
+        );
+      } finally {
+        prefs = saved;
+        applyTheme();
         full(false);
         side('');
         clearQueue();
@@ -851,6 +1174,7 @@
       clearQueue();
     });
     await group('主页', async () => {
+      await go('home');
       await until(() => $('#block-lists .recommended'));
       assert(
         $$('.hero[data-a=quick]').length === 6 && $$('#block-lists .recommended').length >= 6,
@@ -957,8 +1281,8 @@
         assert(
           near(layout.large.cover.width, (308 * 900) / 768 / 0.74, 3) &&
             near(layout.large.stage.x, 720) &&
-            getComputedStyle($('#fullLines .line')).fontSize === '38px',
-          '宽屏封面按比例放大并切换歌词字号',
+            getComputedStyle($('#fullLines .line')).fontSize === '27px',
+          '宽屏封面按比例放大，新版歌词保留所选字号',
         );
         await resize('short', 980, 540);
         assert(

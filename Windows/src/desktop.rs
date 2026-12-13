@@ -201,6 +201,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             LRESULT(0)
         }
         WM_SIZE => {
+            if CLOSING.get() == 1 {
+                CONTROLLER.with_borrow(|c| {
+                    if let Some(ctrl) = c {
+                        let _ = ctrl.SetIsVisible(w.0 != SIZE_MINIMIZED as usize);
+                    }
+                });
+            }
             resize(hwnd);
             LRESULT(0)
         }
@@ -300,11 +307,21 @@ unsafe fn controller(env: ICoreWebView2Environment, hwnd: HWND) -> Result<ICoreW
     rx.recv()?.context("无法创建播放器窗口")
 }
 pub fn pick(folder: bool) -> Result<Vec<PathBuf>> {
+    open_picker(folder, false)
+}
+pub fn pick_lyrics() -> Result<Vec<PathBuf>> {
+    open_picker(false, true)
+}
+fn open_picker(folder: bool, lyrics: bool) -> Result<Vec<PathBuf>> {
     unsafe {
         let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         dlg.SetOptions(
             FOS_FORCEFILESYSTEM
-                | FOS_ALLOWMULTISELECT
+                | if lyrics {
+                    FILEOPENDIALOGOPTIONS(0)
+                } else {
+                    FOS_ALLOWMULTISELECT
+                }
                 | FOS_FILEMUSTEXIST
                 | FOS_NOCHANGEDIR
                 | if folder {
@@ -313,7 +330,9 @@ pub fn pick(folder: bool) -> Result<Vec<PathBuf>> {
                     FILEOPENDIALOGOPTIONS(0)
                 },
         )?;
-        dlg.SetTitle(if folder {
+        dlg.SetTitle(if lyrics {
+            w!("导入歌词（LRC、YRC、TTML、TXT）")
+        } else if folder {
             w!("选择本地音乐文件夹")
         } else {
             w!("选择本地音乐，可多选")
@@ -613,6 +632,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                             )?;
                         }
                         "home" | "player" | "results" | "library" | "queue" | "playlist"
+                        | "artists-local" | "local-table" | "smart-list" | "melisma" | "duet"
                         | "inspector" | "account" | "narrow" | "wide" | "miniature"
                         | "playing-home" | "onboarding" | "settings" | "light" | "large-player"
                         | "beatnet" | "podcasts" | "episode" | "discovery" | "mini-art"

@@ -1,4 +1,4 @@
-# Kotobuki 0.6.0 桌面布局核对
+# Kotobuki 0.7.0 桌面布局核对
 
 以 [MeloXDesktop 的 0b5ee73 版](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460/MeloXDesktop) 为依据。对照[主页](https://melox.luoxe.cn/mac/home.png)、[播放页](https://melox.luoxe.cn/mac/immersive-player.png)、[歌单](https://melox.luoxe.cn/mac/playlist.png)、[队列](https://melox.luoxe.cn/mac/queue.png)、[歌词侧栏](https://melox.luoxe.cn/mac/lyrics-pane.png)和[账户](https://melox.luoxe.cn/mac/account.png)检查主要位置。官网示例和仓库有出入时取该提交的 Swift 代码及[中文资源](../MeloXLocalization/zh-Hans.lproj/Localizable.strings)，因此侧栏也列出收藏专辑、关注歌手和本地音乐。
 
@@ -12,10 +12,11 @@
 | 歌单 | [详情组件](../MeloXDesktop/Features/Detail) | 980 × 678 下，封面位于 (249, 86)，宽高各 278。右侧信息区间隔 34，下方曲目行高 46。 |
 | 底部播放器 | [播放条参数](../MeloXDesktop/Features/Player/BottomBar/DesktopBottomPlayerMetrics.swift) | 有曲目时在可用内容区居中，最大 700 × 54，底部留 10。悬停或聚焦可展开进度与音量。 |
 | 沉浸播放器 | [分栏计算](../MeloXDesktop/Features/Player/DesktopNowPlayingLayout.swift)、[左侧控件](../MeloXDesktop/Features/Player/DesktopNowPlayingPlayerColumn.swift) | 980 × 592 下封面中心为 (245, 201)，暂停宽 214，播放约 289。左侧下方依次为曲目信息、进度和控制。右栏从窗口中线开始，歌词区域从 y = 88 开始。 |
-| 歌词和队列 | [歌词排版](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsTypographyProfile.swift)、[侧栏](../MeloXDesktop/Features/Player/DesktopPlayerSidePanel.swift) | 流动歌词当前行中心跟随封面中心，字号随歌词栏宽度和字号偏好调整。普通窗口右侧栏宽 258，优先扩展窗口并避开屏幕边缘，收起时撤销增加的宽度。 |
+| 歌词和队列 | [歌词排版](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsTypographyProfile.swift)、[侧栏](../MeloXDesktop/Features/Player/DesktopPlayerSidePanel.swift) | [新版歌词](../MeloXShared/LyricsRenderer/MelismaLyricsSurface.swift)当前行中心位于歌词区 35%，默认 27 号字。旧版跟随封面中心，字号随歌词栏宽度和偏好调整。普通窗口右侧栏宽 258，优先扩展窗口并避开屏幕边缘，收起时撤销增加的宽度。 |
 | 全屏歌词 | [EVA](../MeloX/Features/Player/Lyrics/EVA)、[天际](../MeloX/Features/Player/Lyrics/Skyline)、[文字 PV](../MeloX/Features/Player/TextPV) | 三种特殊模式使用上游移动端的排版和桌面端的播放器控制。EVA 留出顶部和底部控制区域，收起后按整窗排版。天际预览按当前句和下一句的实测高度定位。文字 PV 在独立的全窗画布中合成。 |
 | 迷你窗口 | [迷你播放器](../MeloXDesktop/Features/Player/DesktopMiniPlayerWindow.swift) | 置顶紧凑条 320 × 145，大封面 320 × 320。鼠标移入显示控制按钮。歌词或队列在下方展开，最多增加 600，并受显示器工作区高度限制。 |
 | 引导、账户和设置 | [引导](../MeloXDesktop/Features/Onboarding/DesktopOnboardingDialog.swift)、[账户](../MeloXDesktop/Features/Account)、[设置](../MeloXDesktop/Features/Settings/DesktopSettingsView.swift) | 欢迎、偏好、账户共三步，最大 760 × 650。账户面板最大 500 × 600。设置宽 650，共六个标签，随所选内容调整高度。 |
+| 本地音乐库 | [DesktopLocalLibraryView](../MeloXDesktop/Features/Library/Local/DesktopLocalLibraryView.swift) | 标题 32，水平留白 34。歌手、专辑、歌曲分段控件宽 180。三栏浏览器高 180，窄屏或矮屏会压缩。封面墙最小宽度分 110、150、205、280 四档，横向间距 24，纵向 25。底部状态栏高 36。[曲库使用与限制](LOCAL.md) |
 | 一起听 | [DesktopListenTogetherView](../MeloXDesktop/Features/ListenTogether/DesktopListenTogetherView.swift) | 窗口 620 × 620，标题字号 28、内边距 26。房间信息内边距 28，歌曲封面 72，头像 40。邀请框在两到四行之间调整。小屏幕限制高度并滚动内容。 |
 | 私信和联系人 | [DesktopMessagesView](../MeloXDesktop/Features/Messages/DesktopMessagesView.swift) | 对话列表默认宽 330，可在 270 到 410 之间拖动，受聊天区剩余宽度限制。对话头像 44，当前联系人头像 38，标题栏高 64。发起私信窗口最大 480 × 600。窄窗口改成单栏。 |
 | 分享歌词 | [歌词分享](../MeloX/Features/Player/Lyrics/Sharing) | 参考移动端选段逻辑。在桌面窗口保留键盘、滚动、复制和系统分享。 |

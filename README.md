@@ -1,6 +1,6 @@
 # Kotobuki · MeloX for Windows
 
-**[下载 Windows 0.6.0，含非商用文字 PV 组件](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.6.0/Kotobuki-Windows-x64-with-TextPV.zip)**　[单独下载 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.6.0/Kotobuki-Windows-x64.exe)　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
+**[下载 Windows 0.7.0，含非商用文字 PV 组件](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.7.0/Kotobuki-Windows-x64-with-TextPV.zip)**　[单独下载 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.7.0/Kotobuki-Windows-x64.exe)　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
 
 Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windows 移植版。基于北京时间 2026 年 12 月 12 日的 [`0b5ee73`](https://github.com/youshen2/MeloX/commit/0b5ee73a9d0adfc4e35620059c90db033efa0460)，保留原始提交历史和 Apple 平台工程。[GitHub fork](https://github.com/Pedrol1908/MeloX) 单独保留上游基线。
 
@@ -9,7 +9,7 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 ## 开始使用
 
 1. 在 Windows 10/11 x64 上完整解压 ZIP 后打开 `Kotobuki-Windows-x64.exe`。无需安装 Rust、Node.js 或额外后端。程序未做 Authenticode 签名，请核对下载来源和 SHA-256。缺少运行时的系统可安装 [Microsoft Edge WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/)。
-2. 首次启动按引导设置偏好，可选择「稍后登录」。点击左侧「搜索」试听，或在「本地音乐」导入文件与文件夹。支持标签、封面、内嵌歌词及同名 LRC。移除本地库条目会保留原文件。删除应用下载的曲目会移除对应下载文件。
+2. 首次启动按引导设置偏好，可选择「稍后登录」。点击左侧「搜索」试听，或在「本地音乐」点击右上角「＋」导入文件与文件夹。支持标签、封面、内嵌歌词及同名 LRC。移除本地库条目会保留原文件。删除应用下载的曲目会移除对应下载文件。
 3. 开始播放后，点击悬浮播放条的封面进入沉浸播放器。右键歌词可以复制该句。左下账户旁的「…」可打开设置、一起听、听歌识曲和桌面歌词。播放、歌词与均衡器都在「设置 → 播放」。
 4. 账号功能可通过二维码或网易云官方网页登录。同步播放记录和听歌时长需在设置中开启。录音识曲仅在主动选择后采集音频，默认 6 秒，可选 3、6、9 秒或持续识别。每 3 秒在本机生成指纹后请求匹配，持续模式只保留最近 9 秒录音。
 
@@ -21,6 +21,13 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 | 音量 | ↑ 或 ↓ |
 | 歌词、队列、迷你窗口、沉浸窗口 | L、Q、M、F |
 | 搜索、设置、关闭面板 | Ctrl + F、Ctrl + 逗号、Esc |
+
+## 0.7.0 本地音乐库与新版桌面歌词
+
+- **本地音乐库**　按 Mac 桌面端的歌手、专辑和歌曲分栏浏览。可以切换封面墙和列表，按年代、专辑艺术家和专辑筛选。右键可收藏、评分、加入歌单或导入歌词。支持智能歌单、有效播放次数、增量扫描和恢复已移除的条目。首次从旧版升级后，重新添加文件夹即可跟踪新文件。[曲库说明与测试范围](Windows/LOCAL.md)
+- **本地解码**　新增 AIFF、ALAC、WavPack 和 APE 的 Rust 解码。使用临时 WAV 支持跳转，单首解码后上限为 1.5 GiB。可读取同名图片和目录封面。
+- **流动歌词**　默认参考上游 12 月 12 日启用的 MelismaKit 参数。设置中可以切回旧版。新版默认字号 27，当前行中心位于歌词区高度的 35%，支持 TTML 对唱与伴唱、译文和罗马音。点击歌词逐行错开，拖动进度条直接定位。文字 PV 蜡笔模板复用字形，减少重复描边。
+- **歌曲标志**　按上游歌曲和专辑的标记，在列表、卡片和播放器标题前显示 🅴。专辑返回的歌曲缺少标记时再查询详情。
 
 ## 0.6.0 一起听、私信和下载
 
@@ -53,7 +60,7 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 
 - 左上三个按钮依次为关闭、最小化和最大化或还原。拖动顶部空白区域移动窗口，拖动边缘调整大小。
 - 主页顶部是六张分页快捷卡片。980 × 592 下首屏显示三张，默认 1272 × 600 窗口显示四张。卡片和歌单封面随推荐内容变化。
-- 普通播放条最大为 700 × 54。打开歌词或队列时，窗口在屏幕可用范围内扩展 258 个逻辑像素。沉浸模式下左侧是封面和播放控制，右侧为歌词或队列。流动歌词当前行与封面中心对齐。
+- 普通播放条最大为 700 × 54。打开歌词或队列时，窗口在屏幕可用范围内扩展 258 个逻辑像素。沉浸模式下左侧是封面和播放控制，右侧为歌词或队列。新版歌词以歌词区为基准定位，旧版与封面中心对齐。
 - 迷你模式移入鼠标即可显示工具栏，绿色按钮切换紧凑视图和大封面。歌词和队列可向下展开。红色按钮或 M 键会返回主窗口。
 
 ## 播放器动画
@@ -67,7 +74,7 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 
 ## 版本范围
 
-0.6.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、公开播客播放、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。BeatNet 已用合成音频验证，尚未与同一曲库在 Mac 上逐曲比较。文字 PV 在 Windows 上的字体、合成和部分效果尚有差异。Apple Watch、实时活动和灵动岛等没有 Windows 原生等价物。详见 [166 项上游功能对照](Windows/PORTING.md)。
+0.7.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、公开播客播放、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。BeatNet 已用合成音频验证，尚未与同一曲库在 Mac 上逐曲比较。文字 PV 在 Windows 上的字体、合成和部分效果尚有差异。Apple Watch、实时活动和灵动岛等没有 Windows 原生等价物。详见 [166 项上游功能对照](Windows/PORTING.md)。
 
 - 设置、播放快照、音乐索引和 WebView2 用户数据位于 `%LOCALAPPDATA%\Kotobuki`。网易云会话使用 Windows DPAPI 按当前用户加密。播放器历史、音乐路径和偏好是本地明文数据。
 - 下载目录为 `%USERPROFILE%\Music\Kotobuki`。只导入信任的音乐源包。外部音源收到使用该音源时的搜索词和相应请求。

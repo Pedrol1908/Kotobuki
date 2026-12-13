@@ -1,4 +1,4 @@
-# Kotobuki 0.6.0 动画核对
+# Kotobuki 0.7.0 动画核对
 
 对照 [MeloX 桌面端 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460/MeloXDesktop)。Windows 用 Web Animations、CSS、WebGL 和 Win32 实现。两端渲染器不同，以下参数和测试无法证明逐帧一致。
 
@@ -7,7 +7,8 @@
 | 展开和收起 | [DesktopPlayerMotion](../MeloXDesktop/Features/Player/DesktopPlayerMotion.swift)、[DesktopRootView](../MeloXDesktop/App/DesktopRootView.swift) | 300 毫秒从底部弹入，退出完成后才移除歌词。中途反向操作从动画当前位置继续。 |
 | 歌词、队列、纯封面 | [DesktopNowPlayingReverseMotion](../MeloXDesktop/Features/Player/DesktopNowPlayingReverseMotion.swift) | 内容从 90% 放大。歌词延迟 70 毫秒，透明度过渡 180 毫秒。队列延迟 100 毫秒淡入 300 毫秒。两页直接切换用 92% 缩放和 440 毫秒过渡。 |
 | 封面 | [DesktopNowPlayingArtwork](../MeloXDesktop/Features/Player/DesktopNowPlayingArtwork.swift) | 默认暂停缩至 74%，缩放 480 毫秒。播放时用 170 毫秒放大至 1.055 倍，再用 420 毫秒回弹。 |
-| 歌词换行 | [运动参数](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsMotionProfile.swift)、[逐行顺序](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsLinePositionPlanner.swift)、[动态弹簧](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsDynamicSpring.swift) | 流动歌词焦点与封面中心等高，侧栏靠上。播放器正反向逐行延迟分别为 50 和 25 毫秒，侧栏为 20 和 10 毫秒。逐字歌词按两行的间隔调整弹簧。滚动可提前 100 毫秒，着色和系统歌词仍跟随音频。 |
+| 新版歌词 | [Mac 渲染分支](../MeloXDesktop/Features/Player/DesktopPlaybackPositionedLyricsView.swift)、[共享视图](../MeloXShared/LyricsRenderer/MelismaLyricsSurface.swift)、[锁定版本](https://github.com/kmgcc/melismakit/tree/a7d52422dcc91216d06984b52a0448abc34fe9a2) | 以歌词区高度 35% 为中心，默认字号 27。采用 0.55 秒响应、0.75 回弹的弹簧参数，随换行数和副行高度调整。普通换行从 50 毫秒开始错开，焦点后逐行缩短。点击切换用独立的正反向延迟。手动滚动后 4 秒恢复跟随。 |
+| 旧版歌词换行 | [运动参数](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsMotionProfile.swift)、[逐行顺序](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsLinePositionPlanner.swift)、[动态弹簧](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsDynamicSpring.swift) | 流动歌词焦点与封面中心等高，侧栏靠上。播放器正反向逐行延迟分别为 50 和 25 毫秒，侧栏为 20 和 10 毫秒。逐字歌词按两行的间隔调整弹簧。滚动可提前 100 毫秒，着色和系统歌词仍跟随音频。 |
 | 长音和间奏 | [长音曲线](../MeloXDesktop/Features/Player/Lyrics/Shared/LyricLongToneEmphasis.swift)、[间奏参数](../MeloXDesktop/Core/Lyrics/AppleMusicInstrumentalBreakMotionProfile.swift) | 按音频时间计算抬升、发光、长音缩放和三点倒计时，长音默认阈值 950 毫秒。间奏提示放在歌词区域下方。 |
 | 背景 | [AppleMusicBackdrop](../MeloXDesktop/Features/Player/Background/AppleMusicBackdrop)、[流动光影](../MeloXDesktop/Features/Player/Background/DesktopFlowingLightMotionField.swift) | EXE 内嵌原始五组 41 × 41 双相网格。GPU 直接插值网格顶点，使用预模糊的 300 像素纹理和三层旋转。光影模式沿用按曲目生成的运动通道，色彩场为 Windows 适配。暂停时冻结时钟。 |
 | 节拍暗角 | [PlaybackBeatTimeline](../MeloXDesktop/Core/Playback/Analysis/PlaybackBeatTimeline.swift)、[径向渐变](../MeloXDesktop/Features/Player/Background/DesktopNowPlayingRhythmicVignette.swift) | [本机 BeatNet](AUDIO.md) 与起音共同触发。以屏幕对角线的一半为半径，随 320 毫秒脉冲更新三个渐变位置和透明度。 |
@@ -41,10 +42,18 @@ Start-Process -FilePath $exe -ArgumentList '--self-test --disable-webgl' -Window
 
 指定 `-TextPV` 时，报告中的 `textPV.samples` 记录 18 个模板在两个指定时刻的采样哈希与颜色数。测试还验证画布隔离、手势、歌词切换、暂停和基础动效回退。每个模板两次采样不同只能证明画面会变，无法证明与 SwiftUI 输出逐像素吻合。纯 EXE 自检另行检查无组件状态。
 
-## 0.6.0 的性能检查
+## 0.7.0 的歌词和性能检查
+
+上游 [f28cf5a](https://github.com/youshen2/MeloX/commit/f28cf5a6032d00b595ff972c7d3cc6a5c9f2872f) 默认启用 MelismaKit。Windows 新版使用独立的 WebView2 绘制实现，参考上游参数，没有内嵌 Swift 渲染库。关闭「设置 → 播放 → 歌词 → 新版流动歌词」即可使用与封面中心对齐的旧版。两个版本分别测试。
+
+新版默认逐行歌词提前 200 毫秒，逐字歌词按时间戳着色，可单独选择应用提前量。译文默认字号为主行的 65%，不透明度为 90%。歌词区域宽度不超过 500 时水平内边距为 20，超过时为一个主行字号。非当前行播放时缩至 97%，暂停时解除缩放和模糊。侧栏无需模糊。Windows 的换行、混色、字号和连续打断弹簧时的速度仍可能与原版不同。现有安装保留已选字号、抬升和偏移等设置。
+
+[时间轴读取](ui/synced.js)支持 TTML 段落、逐字时间、角色、伴唱、译文和罗马音。网易云歌曲可以从 LRC 角色标签恢复 YRC 对唱方向。报告中的 `flowPositions` 是受控换行采样得到的纵向位置数，不代表每秒帧数。
+
+## 首次展开与文字 PV
 
 首次展开时并行准备网格数据和封面，等展开动画完成再初始化 WebGL、编译着色器和上传纹理。展开时以模糊封面填充。后续打开可复用已初始化的渲染器。自检记录不同的垂直位置，并检查首次展开时是否提前切换到网格。
 
-文字 PV 主窗口只保留最新的待绘制状态。绘制应答连续两次超过目标帧间隔的 1.7 倍时，降低画布像素密度，每次乘以 0.78，最低为每个逻辑像素 0.8 个采样像素。连续 90 帧低于目标间隔的 65% 后逐步恢复，暂停时恢复清晰度。1920 像素的长边上限仍然有效。模板时间继续依据音频进度计算。
+文字 PV 主窗口只保留最新的待绘制状态。绘制应答连续两次超过目标帧间隔的 1.7 倍时，降低画布像素密度，每次乘以 0.78。单次超过目标间隔的 3.5 倍时立即乘以 0.64。蜡笔模板按当前行缓存至多 48 个描边字形。自适应像素密度最低为每个逻辑像素 0.8 个采样像素。连续 90 帧低于目标间隔的 65% 后逐步恢复，暂停时恢复清晰度。1920 像素的长边上限仍然有效。模板时间继续依据音频进度计算。
 
 自检将模板输出复制到专用采样画布再读取像素，避免连续读取使实时画布退回软件渲染。报告中的 `textPV.playedMs` 是测试段音频播放进度，`playingRequests` 是宿主提交给组件的渲染请求数。检查暂停跳转时会等待音频定位完成和旧歌词层消失，再核对当前 EVA 歌词、音频位置和两个播放进度条。

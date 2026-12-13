@@ -37,7 +37,7 @@ function simpleSong(s) {
     id: s.id,
     name: s.name || s.songName || s.title,
     ar: people(s).map((x) => ({ id: x.id, name: x.name || x })),
-    al: { id: a.id, name: a.name || a.title, picUrl: cover(s) },
+    al: { id: a.id, name: a.name || a.title, picUrl: cover(s), mark: a.mark },
     dt: s.dt || s.duration,
     fee: s.fee,
     mark: s.mark,
@@ -179,7 +179,7 @@ function externalSong(t, key) {
   };
 }
 function card(t, kind) {
-  let title = t.name || t.title || t.nickname,
+  let title = ['album', 'song'].includes(kind) ? marked(t, t.title) : t.name || t.title || t.nickname,
     sub = t.copywriter || t.creator?.nickname || t.radio?.name || artist(t) || t.updateFrequency || '';
   let key = ref({ kind, t });
   return `<button class="card ${kind === 'artist' ? 'round' : ''}" data-a="card" data-v="${key}" title="${esc(title)}">${img(cover(t))}<b>${esc(title)}</b><small>${esc(sub)}</small></button>`;
@@ -190,6 +190,9 @@ function cards(arr, kind, strip = false) {
     : empty();
 }
 function markPlaying() {
+  $$('.localItem[data-id]').forEach((x) =>
+    x.classList.toggle('current', x.dataset.id === String(nowTrack()?.id)),
+  );
   $$('.song').forEach((x) => x.classList.toggle('current', x.dataset.id === String(nowTrack()?.id)));
   $$('[data-a="like"]').forEach((b) => b.classList.toggle('on', liked.has(+b.dataset.v)));
 }
@@ -197,8 +200,8 @@ function songRow(t, i) {
   const selectedRow = selected.has(i);
   return `<div class="song ${selectedRow ? 'selected' : ''}" data-a="playAt" data-v="${i}" data-id="${esc(t.id)}" tabindex="0">
  <button data-a="select" data-v="${i}" class="index" title="选择歌曲">${selectedRow ? icon('check') : i + 1}</button>
- ${img(cover(t), 100)}<div class="title"><b>${esc(t.name)}${t.mark & 1048576 ? ' 🅴' : ''}</b><small>${esc(artist(t) || '未知歌手')}${t.fee === 1 ? ' · VIP' : ''}${t.download ? ' · 已下载 · ' + esc(levels[t.level] || t.level || '本地音质') : ''}</small></div>
- <span class="album">${esc(album(t).name)}</span>${typeof t.id === 'number' && !t.program ? btn('like', 'heart', '喜欢', t.id, 'likeSlot') : '<span class="likeSlot"></span>'}<time>${fmt(dur(t))}</time>${btn('songMenu', 'more', '更多操作', i)}</div>`;
+ ${img(cover(t), 100)}<div class="title"><b>${esc(marked(t))}</b><small>${esc(artist(t) || '未知歌手')}${t.fee === 1 ? ' · VIP' : ''}${t.download ? ' · 已下载 · ' + esc(levels[t.level] || t.level || '本地音质') : ''}</small></div>
+ <span class="album">${esc(marked(album(t)))}</span>${typeof t.id === 'number' && !t.program ? btn('like', 'heart', '喜欢', t.id, 'likeSlot') : '<span class="likeSlot"></span>'}<time>${fmt(dur(t))}</time>${btn('songMenu', 'more', '更多操作', i)}</div>`;
 }
 function songTools() {
   return `<div class="row actions">${pill('playAll', '播放全部', '', 'play', 'primary')}${pill('shuffleAll', '随机播放', '', 'shuffle')}${pill('append', '加入队列', '', 'plus')}${playingList.some((t) => isOnline(t) && !t.download) ? pill('bulk', '下载', '', 'download') : ''}${pill('selectAll', '多选')}<small id="selection">${playingList.length} 首</small></div>`;
@@ -877,8 +880,16 @@ views.detail = async ({ kind, id, offset = 0, tab = 'hot', asc = false }, seq) =
     let r = await api('v1/album/' + id);
     item = r.album;
     list = (r.songs || []).map((x) =>
-      simpleSong({ ...x, al: { ...x.al, picUrl: x.al?.picUrl || item.picUrl } }),
+      simpleSong({
+        ...x,
+        al: { ...x.al, mark: x.al?.mark ?? item.mark, picUrl: x.al?.picUrl || item.picUrl },
+      }),
     );
+    const missing = list.filter((t) => t.mark == null && t.id).map((t) => t.id);
+    if (missing.length) {
+      const marks = new Map((await details(missing).catch(() => [])).map((t) => [t.id, t.mark]));
+      for (const t of list) t.mark ??= marks.get(t.id);
+    }
     sub = profile ? (await api('album/detail/dynamic', { id }, 'w+').catch(() => ({}))).isSub : false;
   } else if (kind === 'artist') {
     let r = await api('v1/artist/' + id);
@@ -925,7 +936,7 @@ views.detail = async ({ kind, id, offset = 0, tab = 'hot', asc = false }, seq) =
     ? pill('playAll', '播放', '', 'play', 'primary') + pill('shuffleAll', '随机播放', '', 'shuffle')
     : '';
   return `<div class="collection">${img(cover(item), 640, kind === 'artist' ? 'circle' : '')}
-    <div class="collectionInfo"><small>${kindName}</small><h1 title="${esc(item.name)}">${esc(item.name)}</h1>
+    <div class="collectionInfo"><small>${kindName}</small><h1 title="${esc(item.name)}">${esc(kind === 'album' ? marked(item) : item.name)}</h1>
     ${credit ? `<b>${esc(credit)}</b>` : ''}
     <span>${esc(count + plays)}</span>
     ${desc ? `<button class="summary" data-a="description">${esc(desc)}</button>` : ''}
@@ -1076,23 +1087,7 @@ views.history = async ({ tab = 'local' }, seq) => {
     songs(items, seq)
   );
 };
-views.local = async ({ filter = '' }, seq) => {
-  const list = tracks
-    .filter((t) => t.local && (t.name + ' ' + artist(t)).toLowerCase().includes(filter.toLowerCase()))
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-  return (
-    heading(
-      '本地音乐',
-      pill('scan', '导入文件', '', 'plus') + pill('scan', '导入文件夹', 'folder', 'folder', 'primary'),
-    ) +
-    `<input id="localQuery" class="text" placeholder="筛选本地音乐，按回车确认" value="${esc(filter)}">` +
-    (list.length
-      ? songs(list, seq)
-      : empty(filter ? '没有匹配的音乐' : '导入音乐文件或文件夹，自动读取标签、封面和同名 LRC 歌词。'))
-  );
-};
 document.addEventListener('keydown', (e) => {
-  if (e.target.id === 'localQuery' && e.key === 'Enter') go('local', { filter: e.target.value }, true);
   if (e.target.classList.contains('song') && e.key === 'Enter') dispatch('playAt', e.target.dataset.v);
 });
 let menuTrack = null;
@@ -1123,7 +1118,12 @@ function songMenu(t, b) {
         choices.push(['move', '调整歌曲顺序']);
     }
   }
-  if (t.local) choices.push(['upload', '上传到音乐云盘']);
+  if (t.local)
+    choices.push(
+      ['localOptions', '本地收藏、评分与歌单'],
+      ['attachLyrics', '导入歌词…'],
+      ['upload', '上传到音乐云盘'],
+    );
   if (t.local || t.download) choices.push(['remove', t.local ? '从音乐库移除' : '删除下载文件']);
   if (t.cloud) choices.push(['removeCloud', '从云盘删除']);
   const more =
@@ -1151,7 +1151,7 @@ async function choice(k) {
     case 'info':
       return modal(
         '歌曲详情',
-        `<div class="detail">${img(cover(t))}<div><h2>${esc(t.name)}</h2><p>${esc(artist(t))}<br>${esc(album(t).name)}<br>${fmt(dur(t))} · ${esc(t.level || (t.local ? '本地音乐' : sources[t.provider || 'netease']))}</p>${pill('single', '播放', ref(t), 'play', 'primary')}</div></div>`,
+        `<div class="detail">${img(cover(t))}<div><h2>${esc(t.name)}</h2><p>${esc(artist(t))}<br>${esc(marked(album(t)))}<br>${fmt(dur(t))} · ${esc(t.level || (t.local ? '本地音乐' : sources[t.provider || 'netease']))}</p>${pill('single', '播放', ref(t), 'play', 'primary')}</div></div>`,
       );
     case 'program':
       return showProgram(t);
@@ -1166,6 +1166,10 @@ async function choice(k) {
       return render(route);
     case 'upload':
       return upload(t);
+    case 'localOptions':
+      return localMusic.manage(t);
+    case 'attachLyrics':
+      return localMusic.importLyrics(t);
     case 'removeCloud':
       requireLogin();
       if (!confirm('确认从网易云音乐云盘删除这首歌？')) return;
@@ -1227,14 +1231,6 @@ Object.assign(actions, {
     if (confirm('清空本机最近播放记录？')) {
       historyList = [];
       persist();
-      render(route);
-    }
-  },
-  scan: async (v) => {
-    let n = await rpc('scan', { folder: !!v });
-    if (n) {
-      tracks = await rpc('list');
-      toast(`已导入 ${n} 首`);
       render(route);
     }
   },

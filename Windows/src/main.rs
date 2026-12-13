@@ -26,6 +26,7 @@ fn start(test: bool) -> Result<()> {
     if test {
         let _ = fs::remove_file(dir.join("results.json"));
         let _ = fs::remove_file(dir.join("player.json"));
+        let _ = fs::remove_file(dir.join("collection.json"));
         let mut wav = b"RIFF".to_vec();
         wav.extend(64036u32.to_le_bytes());
         wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
@@ -62,7 +63,28 @@ fn start(test: bool) -> Result<()> {
         }
         let test_track = dir.join("BeatNet-120.wav");
         fs::write(&test_track, clicks)?;
-        library.scan(vec![file, test_track])?;
+        let mut fixtures = vec![file, test_track];
+        for (suffix, data) in [
+            (
+                "aiff",
+                include_bytes!("../tests/media/tone.aiff").as_slice(),
+            ),
+            ("m4a", include_bytes!("../tests/media/tone.m4a").as_slice()),
+            ("wv", include_bytes!("../tests/media/tone.wv").as_slice()),
+            (
+                "ape",
+                include_bytes!("../tests/media/silence.ape").as_slice(),
+            ),
+            (
+                "flac",
+                include_bytes!("../tests/media/tone.flac").as_slice(),
+            ),
+        ] {
+            let path = dir.join(format!("Codec-{suffix}.{suffix}"));
+            fs::write(&path, data)?;
+            fixtures.push(path);
+        }
+        library.scan(fixtures)?;
     }
     let app = Arc::new(server::App {
         dir: dir.clone(),
