@@ -1,4 +1,4 @@
-# Kotobuki 0.8.0 动画核对
+# Kotobuki 0.9.0 动画核对
 
 对照 [MeloX 桌面端 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460/MeloXDesktop)。Windows 用 Web Animations、CSS、WebGL 和 Win32 实现。两端渲染器不同，以下参数和测试无法证明逐帧一致。
 
@@ -11,10 +11,24 @@
 | 旧版歌词换行 | [运动参数](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsMotionProfile.swift)、[逐行顺序](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsLinePositionPlanner.swift)、[动态弹簧](../MeloXDesktop/Core/Lyrics/AppleMusicLyricsDynamicSpring.swift) | 流动歌词焦点与封面中心等高，侧栏靠上。播放器正反向逐行延迟分别为 50 和 25 毫秒，侧栏为 20 和 10 毫秒。逐字歌词按两行的间隔调整弹簧。滚动可提前 100 毫秒，着色和系统歌词仍跟随音频。 |
 | 长音和间奏 | [长音曲线](../MeloXDesktop/Features/Player/Lyrics/Shared/LyricLongToneEmphasis.swift)、[间奏参数](../MeloXDesktop/Core/Lyrics/AppleMusicInstrumentalBreakMotionProfile.swift) | 按音频时间计算抬升、发光、长音缩放和三点倒计时，长音默认阈值 950 毫秒。间奏提示放在歌词区域下方。 |
 | 背景 | [AppleMusicBackdrop](../MeloXDesktop/Features/Player/Background/AppleMusicBackdrop)、[流动光影](../MeloXDesktop/Features/Player/Background/DesktopFlowingLightMotionField.swift) | EXE 内嵌原始五组 41 × 41 双相网格。GPU 直接插值网格顶点，使用预模糊的 300 像素纹理和三层旋转。光影模式沿用按曲目生成的运动通道，色彩场为 Windows 适配。暂停时冻结时钟。 |
-| 节拍暗角 | [PlaybackBeatTimeline](../MeloXDesktop/Core/Playback/Analysis/PlaybackBeatTimeline.swift)、[径向渐变](../MeloXDesktop/Features/Player/Background/DesktopNowPlayingRhythmicVignette.swift) | [本机 BeatNet](AUDIO.md) 与起音共同触发。以屏幕对角线的一半为半径，随 320 毫秒脉冲更新三个渐变位置和透明度。 |
+| 重拍暗角 | [PlaybackBeatTimeline](../MeloXDesktop/Core/Playback/Analysis/PlaybackBeatTimeline.swift)、[径向渐变](../MeloXDesktop/Features/Player/Background/DesktopNowPlayingRhythmicVignette.swift) | [本机 BeatNet](AUDIO.md) 与起音共同触发。以屏幕对角线的一半为半径，随 320 毫秒脉冲更新三个渐变位置和透明度。 |
 | 侧栏和迷你窗口 | [主窗口](../MeloXDesktop/App/DesktopMainWindowConfiguration.swift)、[迷你窗口](../MeloXDesktop/Features/Player/DesktopMiniPlayerWindow.swift) | 侧栏用 280 毫秒展开，屏幕空间充足时窗口扩展 258 个逻辑像素。迷你窗口采用 Win32 定时器连续改变尺寸，收起 320 毫秒、恢复 360 毫秒。 |
 
 相关代码在 [motion.js](ui/motion.js)、[backdrop.js](ui/backdrop.js)、[player.js](ui/player.js)、[style.css](ui/style.css) 和 [desktop.rs](src/desktop.rs)。[界面核对说明](LAYOUT.md)列出了主要窗口的布局依据和 Windows 适配。Windows 不执行 SwiftUI、Metal 或 AppKit。系统字体、长音排版、网格采样、窗口合成及触控手感可能存在差异。
+
+## 0.9.0 的背景动效强度和画质
+
+「Apple Music」按原始网格及三个旋转周期绘制。「流动光影」按 [封面调色](../MeloXDesktop/Core/Artwork/ArtworkFlowingLightPalette.swift) 对 3 × 3 个区域分别取色，用歌曲编号生成 13 个运动通道。前六个控制网格节点，其余七个控制主光、次光、阴影和呼吸幅度。运动以歌曲时间为准，拖动进度条可回到同一段光影。动态强度范围为 0.4 到 1.4，步长 0.1。Windows 使用 WebGL 插值，SwiftUI 的 MeshGradient 和 Core Image 取样会有差异。
+
+| 画质 | Apple Music 背景 | 流动光影 |
+| --- | --- | --- |
+| 高 | 设备分辨率，目标 60 Hz | 设备分辨率，目标 30 Hz |
+| 标准 | 长边最多 960，目标 30 Hz | 长边最多 512，目标 20 Hz，开启重拍暗角时 30 Hz |
+| 低 | 长边最多 640，目标 20 Hz | 长边最多 320，目标 15 Hz |
+
+自动画质在标准和低之间切换。程序读取 Windows 节电状态，节电时限制背景更新频率。各档沿用 Mac 源码 0.85 倍目标帧间隔的刷新判断，歌词和窗口动画单独调度。实际刷新受到显卡、显示器和系统合成影响。无 WebGL 或封面解码失败时回退到分层封面动画。
+
+自检分别比较两个播放时刻的采样差异 `lightSeekDelta` 和同一时刻两种动态强度的采样差异 `lightMotionDelta`。减少动态效果时光影使用固定时间。禁用 WebGL 时这两项留空。
 
 ## 特殊歌词模式
 

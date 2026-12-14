@@ -1313,73 +1313,92 @@ main {
 .queueTools {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  padding: 0 20px;
+  gap: 11px;
+  padding: 38px 9px 0;
 }
-.queueTools .pill {
-  gap: 10px;
-  background: #ffffff20;
-  font-size: 13px;
-  font-weight: 600;
-  height: 36px;
+.queueTools button {
+  border-radius: 100px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, currentColor 7%, transparent);
+  width: 100%;
+  height: 38px;
+  transition:
+    background-color 0.18s ease-in-out,
+    color 0.18s ease-in-out;
 }
-.queueTools .pill .i {
-  width: 22px;
-  height: 22px;
-  stroke-width: 2;
+.queueTools .i {
+  width: 20px;
+  height: 20px;
+  stroke-width: 2.2;
+}
+.queueTools [data-a='autoMix'] .i {
+  stroke-width: 3.5;
+}
+.queueTools button[aria-pressed='true'] {
+  background: var(--red);
+  color: white;
 }
 #fullQueue {
-  padding-left: 22px;
-}
-#fullQueue .queueTools .chosen {
-  background: #ffffffe0;
-  color: #1d1d1f;
+  padding-bottom: 64px;
 }
 .queueInfo {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--line);
-  padding: 10px 32px 7px 32px;
+  height: 44px;
+  padding: 0 15px;
 }
 .queueInfo b {
   font-size: 15px;
 }
-.queueInfo small {
-  display: block;
-  font-size: 12px;
-  color: var(--muted);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.queueInfo > div {
-  min-width: 0;
-}
 .queueInfo button {
-  background: none;
   color: var(--red);
+  background: none;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
+  padding: 0;
+  width: auto;
 }
 .queueList {
+  --fade: 72px;
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
-  flex: 1;
   position: relative;
-  padding: 0 10px 42px 24px;
-  mask-image: linear-gradient(black 88%, transparent);
+  scrollbar-width: thin;
+  mask-image: linear-gradient(black calc(100% - var(--fade)), transparent);
+}
+.queueList::after {
+  content: '';
+  display: block;
+  height: var(--fade);
+}
+.queueEmpty {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: var(--muted);
+  font-size: 15px;
+  min-height: max(55px, calc(100% - 44px));
 }
 .qItem {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   height: 48px;
-  border-bottom: 1px solid var(--line);
-  padding: 0 8px 0 0;
+  padding: 7px 9px 7px 15px;
   cursor: grab;
-  font-size: 13px;
+  font-size: 14px;
+}
+.qItem:has(+ .qItem)::after {
+  content: '';
+  position: absolute;
+  left: 15px;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--line);
 }
 .qItem img {
   width: 34px;
@@ -1391,11 +1410,16 @@ main {
   flex: 1;
 }
 .qItem .title b {
-  font-weight: 540;
+  font-weight: 500;
 }
 .qItem small {
   font-size: 12px;
   color: var(--muted);
+}
+.qItem > button {
+  width: 28px;
+  height: 28px;
+  margin-left: -3px;
 }
 .qItem .i {
   width: 17px;
@@ -1403,38 +1427,30 @@ main {
 .qItem.current {
   background: transparent;
 }
-.qItem.current::before {
-  position: absolute;
-  left: -13px;
-  content: '♪';
+.qItem.current b {
+  color: inherit;
+}
+#fullQueue .qItem > button {
+  color: rgba(255, 255, 255, 0.68);
+}
+#fullQueue .qItem:hover > button {
   color: var(--red);
 }
+#panel[data-mode='queue'] .panelHead {
+  display: none;
+}
 #panel .queueTools {
-  margin-top: 86px;
-  gap: 6px;
-  padding: 0 10px;
-}
-#panel .queueTools .pill {
-  font-size: 12px;
-  gap: 4px;
-  height: 30px;
-  padding: 3px 8px;
-  background: var(--hover);
-}
-#panel .queueTools .chosen {
-  background: var(--fg);
-  color: var(--bg);
+  gap: 9px;
+  padding-top: 7px;
 }
 #panel .queueInfo {
-  padding-left: 14px;
-  padding-right: 6px;
-}
-#panel .queueList {
-  padding-left: 14px;
+  padding-inline: 16px;
 }
 #panel .qItem {
-  padding-right: 0;
-  gap: 8px;
+  padding-inline: 16px 10px;
+}
+#panel .qItem::after {
+  left: 16px;
 }
 #toast,
 #suggest,
@@ -1505,6 +1521,32 @@ dialog::backdrop {
 }
 #modal {
   padding: 21px 25px 24px;
+}
+dialog:has(.timerChoices) {
+  width: min(360px, 92vw);
+}
+#modal:has(.timerChoices) {
+  padding: 28px;
+}
+.timerChoices {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+}
+.timerChoices [data-a='timerCancel'] {
+  color: var(--red);
+}
+.timerChoices small {
+  justify-self: start;
+}
+#preferences .settings small:is(.qualityDetail, .rememberDetail, .spatialDetail, .spatialDetail + small) {
+  display: block;
+  max-width: 420px;
+  margin: 4px 0 8px;
+}
+#preferences .spatialDetail + small .pill {
+  font-size: 12px;
+  padding: 3px 6px;
 }
 #modal p {
   margin: 9px 0 15px;
@@ -1635,24 +1677,35 @@ textarea {
 }
 #eq {
   display: flex;
-  justify-content: space-around;
-  padding: 17px 0 30px;
-  gap: 5px;
+  padding: 6px 0;
+  gap: 12px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
 }
 #eq label {
+  flex: 0 0 58px;
   display: grid;
-  gap: 10px;
+  grid-template-rows: 90px auto;
+  gap: 6px;
+  align-items: center;
   justify-items: center;
 }
-#eq output {
-  min-width: 0;
+#eq small {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.equalizer output {
+  min-width: 66px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 #eq input {
   appearance: auto;
   writing-mode: vertical-lr;
   direction: rtl;
   width: 22px;
-  height: clamp(120px, 26vh, 260px);
+  height: 78px;
 }
 #eq input::-webkit-slider-runnable-track {
   height: auto;
@@ -1727,17 +1780,17 @@ textarea {
   left: calc(50% - 52vmax);
   background: inherit;
   mask-image: radial-gradient(closest-side, black 42%, transparent);
-  animation: drift 30s linear infinite paused;
+  animation: drift calc(30s / var(--motion-intensity, 1)) linear infinite paused;
 }
 #ambient > div:nth-child(2) {
   left: -12%;
   top: -35%;
-  animation-duration: 22.5s;
+  animation-duration: calc(22.5s / var(--motion-intensity, 1));
 }
 #ambient > div:nth-child(3) {
   left: 26%;
   top: 4%;
-  animation-duration: 17.5s;
+  animation-duration: calc(17.5s / var(--motion-intensity, 1));
 }
 #backdrop[data-renderer='layers'] #ambient > div {
   display: block;
@@ -1801,6 +1854,9 @@ textarea {
 }
 #fullVolume .volumeBar {
   gap: 10px;
+}
+#fullVolume:empty {
+  display: none;
 }
 #fullVolume input {
   width: 120px;
@@ -1921,7 +1977,7 @@ body:not(.full) :is(#floatButtons, #fullVolume) {
   line-height: 1.22;
   margin-top: calc(5px * var(--element-scale));
 }
-.artMeta button {
+.artMeta > button {
   width: calc(28px * var(--element-scale));
   height: calc(28px * var(--element-scale));
   border-radius: 50%;
@@ -1929,7 +1985,7 @@ body:not(.full) :is(#floatButtons, #fullVolume) {
   background: #ffffff20;
   box-shadow: inset 0 0.7px #ffffff15;
 }
-.artMeta button:hover {
+.artMeta > button:hover {
   background: #ffffff38;
 }
 .artMeta button .i:only-child {
@@ -3881,21 +3937,59 @@ body:has(dialog[open]) #frame {
   border-top: 1px solid var(--line);
 }
 #miniPanel .queueTools {
-  margin-top: 10px;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 10px;
+  padding: 14px 12px 0;
 }
-#miniPanel .queueTools .pill:not(.chosen) {
-  background: var(--hover);
+#miniPanel .queueTools button {
+  height: 32px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+#miniPanel .queueTools button[aria-pressed='true'] {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 15%, transparent);
 }
 #miniPanel .queueInfo {
-  padding-inline: 16px;
+  padding-inline: 12px;
 }
 #miniPanel .queueList {
-  padding-left: 16px;
+  --fade: 48px;
 }
 #miniPanel .qItem {
-  gap: 8px;
+  gap: 10px;
+  padding: 3px 8px 3px 12px;
+  height: 44px;
+  font-size: 13px;
+}
+#miniPanel .qItem::after {
+  left: 12px;
+}
+#miniPanel .qItem img {
+  width: 38px;
+  height: 38px;
+}
+#miniPanel .qItem > button {
+  width: 24px;
+  height: 24px;
+  margin-left: -2px;
+}
+:is(.artMeta, .qItem) button.musicCredit {
+  display: inline;
+  color: inherit;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  width: auto;
+  height: auto;
+  font: inherit;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.musicCredit:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.queueInfo button:disabled {
+  opacity: 0.42;
+  cursor: default;
 }
 .compact #toast {
   bottom: 14px;

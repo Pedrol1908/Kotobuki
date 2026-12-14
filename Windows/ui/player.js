@@ -1,7 +1,7 @@
 'use strict';
 let audio = new Audio(),
   ctx,
-  eq = [],
+  equalizerGraph,
   output,
   tokenPlay = 0,
   resumeAt = 0,
@@ -19,41 +19,24 @@ let audio = new Audio(),
   originalQueue = null,
   sideMode = '',
   immersiveOpen = false,
-  previousVol = 0.6,
   skipAfter = 0;
 let channel = new BroadcastChannel('Kotobuki'),
   frame,
   buffering = false;
 const nowTrack = () => queue[current],
   isOnline = (t) => typeof t?.id === 'number' && !t.program;
-const freq = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-const presets = {
-  平直: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  流行: [-1, 2, 3, 4, 2, 0, -1, -1, 1, 2],
-  摇滚: [5, 4, 3, 0, -2, -1, 2, 4, 5, 5],
-  人声: [-3, -2, -1, 2, 4, 5, 4, 2, -1, -2],
-  低音增强: [6, 5, 4, 3, 1, 0, 0, 0, 0, 0],
-  古典: [4, 3, 2, 1, -1, -1, 0, 2, 3, 4],
-  电子: [4, 3, 0, -1, -2, 1, 0, 3, 4, 5],
-};
 function audioGraph() {
   if (ctx) return;
   ctx = new AudioContext();
   let dest = ctx.destination;
+  configureOutput(dest);
   output = ctx.createGain();
   output.connect(dest);
-  output.gain.value = prefs.volume;
-  eq = freq.map((f, i) => {
-    let node = ctx.createBiquadFilter();
-    node.type = i === 0 ? 'lowshelf' : i === 9 ? 'highshelf' : 'peaking';
-    node.frequency.value = f;
-    node.Q.value = 1;
-    node.gain.value = prefs.eq[i];
-    return node;
-  });
-  eq.forEach((n, i) => n.connect(eq[i + 1] || output));
+  output.gain.value = playbackVolume.gain();
+  equalizerGraph = graphicEQ.create(ctx, output, prefs);
 }
 let miniMode = '',
+  pendingCredit = null,
   openAfterMini = false;
 const isMini = () => document.body.classList.contains('compact');
 function miniSize(adjust = false) {
@@ -72,9 +55,7 @@ function renderMiniPanel() {
   }
   if (miniMode === 'queue') {
     host.innerHTML = queueHTML();
-    const list = $('.queueList', host),
-      currentItem = $('.current', host);
-    if (currentItem) list.scrollTop = currentItem.offsetTop;
+    positionQueue(host);
   } else if (!$('.lyricsBody', host)) {
     host.innerHTML = '<div class="lyricsBody"></div>';
     redrawLines();
@@ -114,6 +95,17 @@ actions.miniMenu = (_, b) =>
       pill('floating', '桌面歌词'),
   );
 function initPlayer() {
+  playbackVolume.refresh();
+  window.addEventListener('focus', () => playbackVolume.refresh());
+  setInterval(() => {
+    if (!document.hidden) playbackVolume.refresh();
+  }, 1500);
+  setInterval(() => {
+    if (immersiveOpen && !document.hidden)
+      rpc('lowPower')
+        .then(backdrop.setLowPower)
+        .catch(() => {});
+  }, 30000);
   window.chrome?.webview?.addEventListener('message', async ({ data }) => {
     if (data === 'mini-adjust') {
       document.body.classList.add('resizing');
@@ -143,7 +135,11 @@ function initPlayer() {
         160,
         'ease-out',
       );
-      if (!compact && openAfterMini) {
+      if (!compact && pendingCredit) {
+        const target = pendingCredit;
+        pendingCredit = null;
+        go('detail', target).catch(problem);
+      } else if (!compact && openAfterMini) {
         openAfterMini = false;
         full(true);
       }
@@ -183,6 +179,8 @@ function initPlayer() {
       } catch {}
   }
   navigator.mediaDevices?.addEventListener('devicechange', () => {
+    playbackVolume.refresh();
+    configureOutput();
     if (prefs.pauseDevice && !audio.paused) toggle(false);
   });
   channel.onmessage = (e) => {
@@ -269,7 +267,10 @@ function seekBar(large) {
   return `<div class="seek"><time class="elapsed">0:00</time><input class="positionBar" type="range" id="${large ? 'largePosition' : 'position'}" min="0" max="10000" value="0" aria-label="播放进度"><time class="remaining">−${fmt(dur(nowTrack()))}</time></div>`;
 }
 function volumeBar(large) {
-  return `<div class="volumeBar"><input type="range" id="${large ? 'largeVolume' : 'volume'}" value="${prefs.volume * 100}" aria-label="播放器音量">${btn('mute', prefs.volume ? 'vol' : 'mute', '静音')}</div>`;
+  if (prefs.volumeMode === 'hidden') return '';
+  const n = playbackVolume.value();
+  const title = prefs.volumeMode === 'system' ? '系统音量' : '播放器音量';
+  return `<div class="volumeBar" title="${title}"><input type="range" id="${large ? 'largeVolume' : 'volume'}" value="${(n ?? 0) * 100}" aria-label="${title}">${btn('mute', n ? 'vol' : 'mute', '静音')}</div>`;
 }
 function inspectorButtons() {
   return (
@@ -279,6 +280,32 @@ function inspectorButtons() {
 function trackCredit(t) {
   return [artist(t), marked(album(t))].filter(Boolean).join(' — ');
 }
+function linkedCredit(t) {
+  if (!isOnline(t) || t.provider) return esc(trackCredit(t));
+  function textLink(item, kind, label) {
+    const name = esc(label);
+    if (!name || !Number.isSafeInteger(item?.id) || item.id <= 0) return name;
+    return `<button type="button" class="musicCredit" data-a="musicCredit" data-v="${kind}/${item.id}">${name}</button>`;
+  }
+  const artists = people(t)
+    .map((a) => textLink(a, 'artist', a.name || a.nickname || a))
+    .filter(Boolean);
+  return [artists.join(' / ') || esc(artist(t)), textLink(album(t), 'album', marked(album(t)))]
+    .filter(Boolean)
+    .join(' — ');
+}
+actions.musicCredit = (value) => {
+  const match = /^(artist|album)\/([1-9]\d*)$/.exec(value);
+  if (!match || !Number.isSafeInteger(+match[2])) return;
+  const target = { kind: match[1], id: +match[2] };
+  if (immersiveOpen) full(false);
+  if (isMini()) {
+    pendingCredit = target;
+    openAfterMini = false;
+    return actions.mini();
+  }
+  return go('detail', target);
+};
 function renderBar() {
   const t = nowTrack();
   document.body.classList.toggle('hasTrack', !!t);
@@ -309,9 +336,9 @@ function renderBar() {
     pos.onpointercancel = () => (dragging = false);
   }
   for (const input of $$('.volumeBar input')) {
-    input.oninput = () => volume(input.value / 100);
-    paintSlider(input);
+    input.oninput = () => playbackVolume.set(input.value / 100);
   }
+  playbackVolume.draw();
   updateTime();
   markPlaying();
   barState();
@@ -347,9 +374,18 @@ function barState() {
   lyricNotices.update();
   applyAwake();
 }
-function applyAwake() {
-  web((!audio.paused && prefs.awake) || (lyricStage.skyline && prefs.skyAwake) ? 'awake' : 'sleep');
+function keepAwake(mode, playing, open, page) {
+  return playing && open && (mode === 'player' || (mode === 'lyrics' && page === 'lyrics'));
 }
+function applyAwake() {
+  web(
+    keepAwake(prefs.awake, !audio.paused, immersiveOpen && !document.hidden && !isMini(), sideMode) ||
+      (lyricStage.skyline && prefs.skyAwake)
+      ? 'awake'
+      : 'sleep',
+  );
+}
+document.addEventListener('visibilitychange', applyAwake);
 function duration() {
   return Number.isFinite(audio.duration) ? audio.duration : dur(nowTrack());
 }
@@ -372,17 +408,6 @@ function updateTime() {
       paintSlider(slider);
     }
   }
-}
-function volume(n) {
-  if (prefs.volume > 0) previousVol = prefs.volume;
-  prefs.volume = Math.max(0, Math.min(1, n));
-  if (output) output.gain.setTargetAtTime(prefs.volume, ctx.currentTime, 0.012);
-  for (const el of $$('.volumeBar input')) {
-    el.value = prefs.volume * 100;
-    paintSlider(el);
-    $('[data-a="mute"]', el.parentElement).innerHTML = icon(prefs.volume ? 'vol' : 'mute');
-  }
-  persist();
 }
 async function toggle(want = audio.paused) {
   if (!want) {
@@ -537,7 +562,21 @@ function notePlay(t) {
   }
   persist();
 }
-async function play(index, at = 0, remote = null) {
+async function reloadQuality() {
+  const track = nowTrack();
+  if (
+    !track ||
+    !isOnline(track) ||
+    tracks.some((t) => t.id === track.id) ||
+    !audio.src ||
+    togetherRoom.active
+  )
+    return;
+  const position = audio.currentTime || resumeAt;
+  const playing = !audio.paused || buffering;
+  return play(current, position, null, { playing });
+}
+async function play(index, at = 0, remote = null, reload = null) {
   const list = remote?.list || queue;
   if (!list[index] || remote?.signal.aborted) return;
   autoMix.cancel();
@@ -557,7 +596,11 @@ async function play(index, at = 0, remote = null) {
     next.src = src.url;
     autoMix.connect(next, 1);
     if (at > 0) next.currentTime = at;
-    if (prefs.sink && ctx.setSinkId) await ctx.setSinkId(prefs.sink).catch(() => {});
+    if (prefs.sink && ctx.setSinkId)
+      await ctx
+        .setSinkId(prefs.sink)
+        .then(() => configureOutput())
+        .catch(() => {});
     if (request !== tokenPlay || remote?.signal.aborted) {
       clean(next);
       return;
@@ -566,7 +609,8 @@ async function play(index, at = 0, remote = null) {
     remote?.signal.addEventListener('abort', cancelPending, { once: true });
     try {
       // A paused remote track must never briefly start playing or count as a listen.
-      if (remote?.playing !== false) await next.play();
+      if (reload) next.currentTime = old.currentTime || at;
+      if (remote?.playing !== false && reload?.playing !== false) await next.play();
     } catch (err) {
       clean(next);
       if (remote?.signal.aborted) return;
@@ -580,9 +624,17 @@ async function play(index, at = 0, remote = null) {
       clean(next);
       return;
     }
-    clean(old);
     if (remote) queue = list;
-    activateDeck(next, src, t, index);
+    else if (queue[index] !== t) {
+      // A pending decode can finish after the user reordered or removed a row.
+      index = queue.indexOf(t);
+      if (index < 0) {
+        clean(next);
+        return;
+      }
+    }
+    clean(old);
+    activateDeck(next, src, t, index, !!reload);
   } finally {
     if (request === tokenPlay) {
       buffering = false;
@@ -591,11 +643,13 @@ async function play(index, at = 0, remote = null) {
     }
   }
 }
-function activateDeck(next, src, t, index) {
+function activateDeck(next, src, t, index, reloaded = false) {
   const formerId = audio.songId;
   next.songId = t.id;
-  reportEnd();
-  playTime = 0;
+  if (!reloaded) {
+    reportEnd();
+    playTime = 0;
+  }
   lastTick = performance.now();
   audio = next;
   current = index;
@@ -620,6 +674,7 @@ function activateDeck(next, src, t, index) {
     if (next === audio && next.paused) {
       updateTime();
       syncLyrics();
+      if (immersiveOpen && prefs.backdrop === 'light') backdrop.resize();
     }
   };
   next.onended = () => {
@@ -635,7 +690,7 @@ function activateDeck(next, src, t, index) {
       syncRoom('PAUSE');
     }
   };
-  let counted = !next.paused;
+  let counted = reloaded || !next.paused;
   next.onplay = () => {
     if (audio === next) {
       sampleLocal(true);
@@ -651,11 +706,15 @@ function activateDeck(next, src, t, index) {
   next.onerror = () => {
     if (audio === next && next.src) toast('音频流中断，点击播放重试');
   };
-  if (counted) notePlay(t);
+  if (counted && !reloaded) notePlay(t);
   renderBar();
   renderArt();
   updatePanel();
-  loadLyrics(t).catch(problem);
+  if (!reloaded) loadLyrics(t).catch(problem);
+  else {
+    syncLyrics(true);
+    persist();
+  }
   if (navigator.mediaSession)
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.name,
@@ -663,7 +722,7 @@ function activateDeck(next, src, t, index) {
       album: album(t).name || '',
       artwork: [{ src: new URL(imgUrl(cover(t)), location.href).href }],
     });
-  syncRoom('GOTO', formerId);
+  if (!reloaded) syncRoom('GOTO', formerId);
 }
 function randomize(xs) {
   let a = xs.slice();
@@ -698,6 +757,29 @@ async function shuffled(list, keep = -1) {
     j = 0;
   return [...(keep >= 0 ? [list[keep]] : []), ...rest.map((t) => (isOnline(t) ? remote[i++] : offline[j++]))];
 }
+function queueOrder() {
+  if (!prefs.shuffle || !originalQueue || originalQueue.length !== queue.length) return;
+  const positions = new Map(queue.map((t, i) => [t, i]));
+  const order = originalQueue.map((t) => positions.get(t));
+  if (positions.size === queue.length && order.every(Number.isInteger)) return order;
+}
+function restoreQueue(state) {
+  queue = Array.isArray(state.queue) ? state.queue : [];
+  current = Number.isInteger(state.current) && queue[state.current] ? state.current : queue.length ? 0 : -1;
+  originalQueue = null;
+  const order = state.originalOrder;
+  if (prefs.shuffle && queue.length) {
+    const valid =
+      Array.isArray(order) &&
+      order.length === queue.length &&
+      new Set(order).size === queue.length &&
+      order.every((i) => Number.isInteger(i) && i >= 0 && i < queue.length);
+    originalQueue = valid ? order.map((i) => queue[i]) : queue.slice();
+  }
+}
+function previousRestarts(seconds) {
+  return (prefs.previousRestarts && seconds > 5) || (current === 0 && prefs.loop !== 1);
+}
 async function playSet(list, at = 0, shuffle = false) {
   if (!list.length) return toast('列表为空');
   const source = route.name === 'detail' && route.arg.kind === 'playlist' ? route.arg.id : 0;
@@ -729,23 +811,30 @@ async function playSet(list, at = 0, shuffle = false) {
 }
 async function step(n, auto = false) {
   if (!queue.length) return;
+  if (n < 0 && previousRestarts(audio.currentTime || resumeAt)) return seek(0);
   if (auto && prefs.loop === 2) return play(current);
   let i = current + n;
-  if (i >= queue.length && prefs.similar && isOnline(nowTrack()))
-    try {
-      const ref = nowTrack(),
-        request = tokenPlay;
-      let d = await api('v1/discovery/simiSong', { songid: ref.id, limit: 24, offset: 0 }, 'w+');
-      if (nowTrack() !== ref || request !== tokenPlay) return;
-      if (prefs.similar && i >= queue.length)
-        queue.push(
-          ...uniq(d.songs || [])
-            .filter((t) => t.id && !queue.some((x) => x.id === t.id))
-            .map(simpleSong),
-        );
-    } catch {}
-  if (auto && i >= queue.length && !prefs.loop) {
+  if (i >= queue.length && prefs.loop !== 1 && prefs.similar && isOnline(nowTrack())) {
+    const ref = nowTrack(),
+      request = tokenPlay;
+    const d = await api('v1/discovery/simiSong', { songid: ref.id, limit: 24, offset: 0 }, 'w+').catch(
+      () => null,
+    );
+    if (nowTrack() !== ref || request !== tokenPlay) return;
+    i = current + n;
+    if (prefs.similar && prefs.loop !== 1 && i >= queue.length) {
+      const suggestions = uniq(d?.songs || [])
+        .filter((t) => t.id && !queue.some((x) => x.id === t.id))
+        .map(simpleSong);
+      queue.push(...suggestions);
+      originalQueue?.push(...suggestions);
+    }
+  }
+  if (i >= queue.length && prefs.loop !== 1) {
+    await toggle(false);
+    autoMix.cancel();
     reportEnd();
+    resumeAt = 0;
     audio.currentTime = 0;
     updateTime();
     syncLyrics(true);
@@ -756,9 +845,13 @@ async function step(n, auto = false) {
   return play((i + queue.length) % queue.length);
 }
 function enqueue(list, after = false) {
-  if (!queue.length) current = 0;
-  queue.splice(after ? current + 1 : queue.length, 0, ...list);
-  originalQueue = null;
+  if (!list.length) return;
+  const added = list.map((t) => ({ ...t }));
+  if (originalQueue)
+    originalQueue.splice(after ? originalQueue.indexOf(nowTrack()) + 1 : originalQueue.length, 0, ...added);
+  queue.splice(after ? current + 1 : queue.length, 0, ...added);
+  if (current < 0) current = 0;
+  autoMix.queueChanged();
   toast(`已加入 ${list.length} 首`);
   renderBar();
   updatePanel();
@@ -1170,7 +1263,7 @@ function renderArt() {
   const key = String(t?.id ?? '');
   const changed = meta.dataset.track !== key;
   meta.dataset.track = key;
-  meta.innerHTML = `<div><h2>${esc(marked(t, '尚未播放'))}</h2><span>${esc(trackCredit(t))}</span></div>
+  meta.innerHTML = `<div><h2>${esc(marked(t, '尚未播放'))}</h2><span>${linkedCredit(t)}</span></div>
     ${isOnline(t) ? btn('like', 'favorite', '收藏歌曲', t.id, liked.has(t.id) ? 'on' : '') : ''}${btn('currentMore', 'more', '歌曲菜单')}`;
   root.append(meta);
   if (changed && immersiveOpen)
@@ -1192,7 +1285,11 @@ function full(show = true) {
   shell.inert = show;
   if (show) playerLayout();
   document.body.classList.toggle('full', show);
-  sideMode = show ? 'lyrics' : '';
+  sideMode = show
+    ? prefs.rememberPage && ['', 'lyrics', 'queue'].includes(prefs.lastPage)
+      ? prefs.lastPage
+      : 'lyrics'
+    : '';
   motion.layer(player, show, 'player', false, () => {
     if (!show) {
       for (const el of [$('#fullLines'), $('#fullQueue')]) {
@@ -1214,6 +1311,10 @@ function full(show = true) {
 }
 function side(mode) {
   sideMode = mode;
+  if (immersiveOpen && prefs.rememberPage) {
+    prefs.lastPage = mode;
+    persist();
+  }
   manualUntil = 0;
   updatePanel();
   barState();
@@ -1279,33 +1380,89 @@ function updatePanel() {
         );
     }
   }
-  if (sideMode === 'queue') {
-    const box = $('.queueList', immersiveOpen ? list : panel),
-      selected = box?.querySelector('.current');
-    if (selected) box.scrollTop = selected.offsetTop - (box.clientHeight - selected.offsetHeight) / 2;
+  if (sideMode === 'queue') positionQueue(immersiveOpen ? list : panel);
+}
+function positionQueue(host) {
+  const box = $('.queueList', host),
+    heading = $('.upcomingHeader', host);
+  if (box && heading) box.scrollTop = heading.offsetTop;
+}
+function updateQueueModes() {
+  for (const el of $$('.queueTools [aria-pressed]')) {
+    el.setAttribute(
+      'aria-pressed',
+      String(el.dataset.a === 'similarToggle' ? prefs.similar : prefs.mix !== 'off'),
+    );
   }
 }
 function queueHTML() {
-  const toggles =
-    pill('similarToggle', '自动连播', '', 'continuous', prefs.similar ? 'chosen' : '') +
-    pill('autoMix', '自动过渡', '', 'continuous', prefs.mix !== 'off' ? 'chosen' : '');
-  return `<div class="queueTools">${toggles}</div>
-    <div class="queueInfo"><div><b>继续播放</b><small>${esc(album(nowTrack()).name ? '来自：' + album(nowTrack()).name : queue.length + ' 首歌曲')}</small></div>${pill('clearQueue', '清除')}</div>
-    <div class="queueList">${queue.map((t, i) => `<div class="qItem ${i === current ? 'current' : ''}" draggable="true" data-a="queued" data-v="${i}">${img(cover(t), 100)}<div class="title"><b>${esc(marked(t))}</b><small>${esc(trackCredit(t))}</small></div>${btn('queueItemMore', 'more', '歌曲操作', i)}</div>`).join('')}</div>`;
+  const mode = (action, title, on) =>
+    `<button data-a="${action}" type="button" aria-label="${title}" title="${title}" aria-pressed="${!!on}">${icon('continuous')}</button>`;
+  const header = (section, title, disabled) =>
+    `<div class="queueInfo ${section}Header"><b>${title}</b><button data-a="clearSection" data-v="${section}" aria-label="清除${title}" ${disabled ? 'disabled' : ''}>清除</button></div>`;
+  const rows = queue.map(
+    (t, i) =>
+      `<div class="qItem ${i === current ? 'current' : ''}" draggable="true" data-a="queued" data-v="${i}" ${i === current ? 'aria-current="true"' : ''}>${img(cover(t), 100)}<div class="title"><b>${esc(marked(t))}</b><small>${linkedCredit(t)}</small></div>${btn('queueItemMore', 'more', '歌曲操作', i)}</div>`,
+  );
+  const split = nowTrack() ? current + 1 : 0;
+  const history = split ? header('history', '历史', split === 1) + rows.slice(0, split).join('') : '';
+  const rest = rows.slice(split).join('');
+  return `<div class="queueTools">${mode('similarToggle', '自动连播', prefs.similar)}${mode('autoMix', '自动混音', prefs.mix !== 'off')}</div>
+    <div class="queueList">${history}${header('upcoming', '继续播放', !rest)}${rest || '<div class="queueEmpty">播放队列为空</div>'}</div>`;
 }
+function retainQueue(keep) {
+  const oldIndex = current;
+  if (!nowTrack() || !keep(oldIndex)) return;
+  const retained = [];
+  const kept = new Map();
+  for (const [i, t] of queue.entries()) {
+    if (!keep(i)) continue;
+    if (i === oldIndex) current = retained.length;
+    retained.push(t);
+    kept.set(t, (kept.get(t) || 0) + 1);
+  }
+  if (retained.length === queue.length) return;
+  queue = retained;
+  if (originalQueue) {
+    originalQueue = originalQueue.filter((t) => {
+      const n = kept.get(t) || 0;
+      if (!n) return false;
+      kept.set(t, n - 1);
+      return true;
+    });
+  }
+  autoMix.queueChanged();
+  updatePanel();
+  barState();
+  persist();
+  shareQueue();
+}
+actions.clearSection = (section) => {
+  const at = current;
+  if (section === 'history') retainQueue((i) => i >= at);
+  else if (section === 'upcoming') retainQueue((i) => i <= at);
+};
 actions.autoMix = () => {
   if (togetherRoom.locked()) return;
   if (prefs.mix !== 'off') prefs.mixLast = prefs.mix;
   prefs.mix = prefs.mix === 'off' ? prefs.mixLast : 'off';
   autoMix.change();
   persist();
-  updatePanel();
+  updateQueueModes();
 };
 actions.queueItemMore = (i, b) => {
-  songMenu(queue[+i], b);
-  pop.insertAdjacentHTML('afterbegin', pill('dequeue', '从队列移除', i));
+  if (!queue[+i]) return;
+  showPop(b, pill('queued', '播放', i, 'play') + (+i === current ? '' : pill('dequeue', '从队列移除', i)));
 };
 let fromIndex;
+document.addEventListener('contextmenu', (e) => {
+  const row = e.target.closest('.qItem');
+  if (!row) return;
+  e.preventDefault();
+  songMenu(queue[Number(row.dataset.v)], {
+    getBoundingClientRect: () => ({ right: e.clientX + 180, bottom: e.clientY }),
+  });
+});
 document.addEventListener('dragstart', (e) => {
   let q = e.target.closest('.qItem');
   if (q) {
@@ -1321,14 +1478,16 @@ document.addEventListener('drop', (e) => {
   if (!q || fromIndex == null) return;
   e.preventDefault();
   const to = +q.dataset.v;
+  if (!queue[fromIndex] || !queue[to]) return;
   queue.splice(to, 0, ...queue.splice(fromIndex, 1));
   if (current === fromIndex) current = to;
   else if (fromIndex < current && to >= current) current--;
   else if (fromIndex > current && to <= current) current++;
   fromIndex = null;
-  originalQueue = null;
+  autoMix.queueChanged();
   persist();
   updatePanel();
+  barState();
   shareQueue();
 });
 document.addEventListener('dragend', () => (fromIndex = null));
@@ -1339,6 +1498,8 @@ function clearQueue() {
   reportEnd();
   loadedId = null;
   queue = [];
+  originalQueue = null;
+  prefs.shuffle = false;
   current = -1;
   togetherRoom.refreshView();
   lyrics = [];
@@ -1361,9 +1522,9 @@ Object.assign(actions, {
   prev: () => step(-1),
   forward: () => seek(audio.currentTime + 5),
   rewind: () => seek(audio.currentTime - 5),
-  louder: () => volume(prefs.volume + 0.05),
-  quieter: () => volume(prefs.volume - 0.05),
-  mute: () => volume(prefs.volume ? 0 : previousVol),
+  louder: () => playbackVolume.set(playbackVolume.value() + 0.05),
+  quieter: () => playbackVolume.set(playbackVolume.value() - 0.05),
+  mute: () => playbackVolume.mute(),
   repeat: () => {
     if (togetherRoom.locked()) return;
     prefs.loop = (prefs.loop + 1) % 3;
@@ -1379,7 +1540,13 @@ Object.assign(actions, {
       let copy = queue.slice(),
         a = nowTrack();
       let result = await shuffled(copy, current);
-      if (togetherRoom.active || nowTrack() !== a || queue.length !== copy.length) return;
+      if (
+        togetherRoom.active ||
+        nowTrack() !== a ||
+        queue.length !== copy.length ||
+        copy.some((t, i) => queue[i] !== t)
+      )
+        return;
       originalQueue = copy;
       queue = result;
       current = 0;
@@ -1390,6 +1557,7 @@ Object.assign(actions, {
       originalQueue = null;
     }
     prefs.shuffle = !prefs.shuffle;
+    autoMix.queueChanged();
     renderBar();
     updatePanel();
     persist();
@@ -1415,27 +1583,16 @@ Object.assign(actions, {
     if (togetherRoom.locked()) return;
     prefs.similar = !prefs.similar;
     persist();
-    updatePanel();
+    updateQueueModes();
+    broadcast();
   },
   clearQueue,
-  dequeue: (i) => {
-    if (queue.length === 1) return clearQueue();
-    i = +i;
-    queue.splice(i, 1);
-    originalQueue = null;
-    if (i < current) current--;
-    else if (i === current) {
-      current %= queue.length;
-      play(current).catch(problem);
-    }
-    updatePanel();
-    persist();
-    shareQueue();
-  },
+  dequeue: (i) => retainQueue((index) => index !== Number(i)),
   style: () => modal('歌词显示', lyricSettings()),
   quality: () =>
     modal(
       '播放音质',
-      selectSetting('quality', '播放音质', levels) + `<p>实际音质取决于音源和账号权限，下次播放生效。</p>`,
+      selectSetting('quality', '播放音质', levels) +
+        `<p>实际音质取决于音源和账号权限。在线歌曲切换音质时保留进度，本地文件仍按原音质播放。</p>`,
     ),
 });

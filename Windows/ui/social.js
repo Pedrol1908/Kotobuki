@@ -446,7 +446,7 @@ function onboarding(value = '0') {
     <div class="tabs">${Object.entries({ system: '跟随系统', light: '浅色', dark: '深色' })
       .map(([key, name]) => pill('introTheme', name, key, '', prefs.theme === key ? 'chosen' : ''))
       .join('')}</div>
-    <h3>播放</h3><div class="settings">${selectSetting('quality', '播放音质', levels)}${toggleSetting('shrink', '暂停时缩小封面')}${toggleSetting('beat', '节拍暗角')}</div>
+    <h3>播放</h3><div class="settings">${selectSetting('quality', '播放音质', levels)}${toggleSetting('shrink', '暂停时缩小封面')}${toggleSetting('beat', '重拍暗角')}</div>
     <h3>听歌识曲</h3><div class="settings">${selectSetting('recognitionSeconds', '默认时长', recognitionOptions)}</div>
     <small>听歌识曲只会发送在这台电脑上生成的音频指纹。</small>
   </div>`;
@@ -781,13 +781,6 @@ function lyricAppearance() {
     '</div>'
   );
 }
-function equalizer() {
-  return `<div class="tabs">${Object.keys(presets)
-    .map((k) => pill('preset', k, k))
-    .join(
-      '',
-    )}</div><div id="eq">${freq.map((f, i) => `<label><output>${prefs.eq[i]}</output><input type="range" data-eq="${i}" min="-12" max="12" value="${prefs.eq[i]}"><small>${f >= 1000 ? f / 1000 + 'k' : f}</small></label>`).join('')}</div>`;
-}
 function layoutSettings() {
   const list = [...prefs.home, ...Object.keys(homeLabels).filter((k) => !prefs.home.includes(k))];
   return (
@@ -840,7 +833,30 @@ async function openSettings(tab = 'general') {
   if (!preferences.open) preferences.showModal();
   else
     motion.animate($('.settingsScroll', preferences), 'settings-page', [{ opacity: 0 }, { opacity: 1 }], 220);
-  if (tab === 'play') populateAudioPreferences($('.audioPreferences', preferences));
+  if (tab === 'play') {
+    playbackHints();
+    populateAudioPreferences($('.audioPreferences', preferences));
+  }
+}
+function playbackHints() {
+  const panel = $('.playbackDisplay', preferences);
+  if (!panel) return;
+  $('.beatSetting', panel).hidden = prefs.backdrop !== 'light';
+  $('.qualitySetting', panel).hidden = prefs.backdrop === 'still';
+  $('.qualityDetail', panel).textContent = {
+    automatic: '根据 Windows 节电模式自动调整画面尺寸和刷新频率。',
+    high: '按窗口物理分辨率渲染，增加显卡负载。',
+    standard: '使用标准分辨率，平衡清晰度和功耗。',
+    low: '降低画面尺寸和刷新频率以节省电量。',
+  }[prefs.backgroundQuality];
+  $('.rememberDetail', panel).textContent = prefs.rememberPage
+    ? '再次打开播放器时恢复封面、歌词或队列页面。'
+    : '每次打开播放器时从歌词页面开始。';
+  $('.spatialDetail', preferences).textContent = {
+    automatic: '按设备支持的扬声器布局输出，最多支持 8 声道。',
+    multichannelOnly: '保留多声道布局，不扩展立体声音源的声道。',
+    disabled: '播放器最多输出两个声道。',
+  }[prefs.spatialMode];
 }
 // Device enumeration may wait for the document to become visible. Populate
 // only the two device controls, without waiting to display the other settings.
@@ -894,8 +910,10 @@ actions.restoreDefaults = async () => {
   };
   autoMix.change();
   audio.playbackRate = prefs.speed;
-  volume(prefs.volume);
-  updateEQ();
+  playbackVolume.apply();
+  configureOutput();
+  backdrop.change(imgUrl(cover(nowTrack()), 800));
+  equalizerGraph?.update(prefs);
   applyTheme();
   renderBar();
   redrawLines();
@@ -951,40 +969,71 @@ async function settingsContent(tab) {
       `<div class="setting">Kotobuki ${esc(version)}${pill('update', '检查更新')}${pill('settingTab', '关于', 'about')}</div>`;
   if (tab === 'play') {
     body =
-      '<div class="setting"><span>均衡器</span>' +
-      pill('settingTab', '调整音效', 'eq') +
-      '</div>' +
-      slider('speed', '播放速度', 0.5, 2, 0.05) +
-      toggleSetting('similar', '队尾自动播放相似歌曲') +
-      toggleSetting('awake', '播放时保持屏幕常亮') +
-      toggleSetting('blur', '背景随播放流动') +
-      selectSetting('backdrop', '播放器背景', {
-        mesh: '封面流体网格',
+      '<h3>音质与控制</h3>' +
+      selectSetting('quality', '播放音质', levels) +
+      selectSetting('volumeMode', '音量控制', {
+        hidden: '不显示',
+        independent: '独立音量',
+        system: '系统音量',
+      }) +
+      toggleSetting('previousRestarts', '上一首优先回到歌曲开头') +
+      '<h3>空间音频</h3>' +
+      selectSetting('spatialMode', '模式', {
+        automatic: '自动',
+        multichannelOnly: '仅多声道',
+        disabled: '关闭',
+      }) +
+      '<small class="spatialDetail"></small><small>空间音效由 Windows 和输出设备处理。' +
+      pill('open', '系统声音设置', 'sound') +
+      '</small>' +
+      '<section class="playbackDisplay"><h3>正在播放</h3>' +
+      selectSetting('backdrop', '背景样式', {
+        mesh: 'Apple Music',
         light: '流动光影',
         still: '模糊封面',
       }) +
+      slider('backgroundMotion', '背景动效强度', 0.4, 1.4, 0.1) +
+      '<div class="beatSetting">' +
+      toggleSetting('beat', '重拍暗角') +
+      '</div>' +
+      '<div class="qualitySetting">' +
+      selectSetting('backgroundQuality', '背景画质', {
+        automatic: '自动',
+        high: '高',
+        standard: '标准',
+        low: '低',
+      }) +
+      '<small class="qualityDetail"></small></div>' +
       toggleSetting('shrink', '暂停时缩小封面') +
-      toggleSetting('beat', '节拍暗角') +
-      toggleSetting('pauseDevice', '音频设备变化时暂停') +
-      '<div class="audioPreferences"><div class="systemVolume"></div><div class="outputDevices"></div></div>' +
-      '<h3>自动过渡</h3>' +
-      selectSetting('mix', '过渡模式', { off: '关闭', smart: '智能过渡', fixed: '固定交叉淡化' }) +
+      toggleSetting('rememberPage', '记住播放器页面') +
+      '<small class="rememberDetail"></small>' +
+      selectSetting('awake', '屏幕常亮', { disabled: '关闭', player: '播放器常亮', lyrics: '歌词页常亮' }) +
+      '</section>' +
+      graphicEQ.panel() +
+      '<h3>自动混音</h3>' +
+      selectSetting('mix', '过渡方式', { off: '关闭', smart: '智能混音', fixed: '固定交叉淡化' }) +
       selectSetting('mixBars', '过渡长度', { 4: '4 小节', 8: '8 小节', 16: '16 小节' }) +
       selectSetting('mixTail', '上一首结束位置', {
-        0: '播放至结尾',
+        0: '播放到结尾',
         2: '提前 2 小节',
         4: '提前 4 小节',
         8: '提前 8 小节',
       }) +
-      toggleSetting('mixTempo', '匹配节奏') +
+      toggleSetting('mixTempo', '匹配歌曲速度') +
       toggleSetting('mixQuiet', '跳过安静开头') +
-      toggleSetting('mixStream', '分析流媒体歌曲') +
-      selectSetting('mixFallback', '无法分析时', {
-        crossfade: '交叉淡化',
+      toggleSetting('mixStream', '分析网络歌曲') +
+      selectSetting('mixFallback', '分析不可用时', {
+        crossfade: '固定交叉淡化',
         shortCrossfade: '短交叉淡化',
-        normal: '正常播放',
+        normal: '普通切歌',
       }) +
-      '<small>智能过渡和节拍暗角会读取整首音频，在本机分析。流媒体可能额外消耗流量。</small>' +
+      '<small>智能混音和重拍暗角会读取整首音频，在本机分析。流媒体可能额外消耗流量。</small>' +
+      '<h3>播放与设备</h3>' +
+      slider('speed', '播放速度', 0.5, 2, 0.05) +
+      toggleSetting('similar', '队尾自动播放相似歌曲') +
+      toggleSetting('blur', '背景随播放流动') +
+      toggleSetting('pauseDevice', '音频设备变化时暂停') +
+      '<div class="audioPreferences"><div class="systemVolume"></div><div class="outputDevices"></div></div>' +
       '<details><summary>更多过渡设置</summary>' +
       slider('fade', '固定淡化（秒）', 3, 20) +
       slider('mixPreload', '预载提前量（秒）', 30, 180, 5) +
@@ -1002,7 +1051,7 @@ async function settingsContent(tab) {
       pill('analyzeBeats', '重新分析') +
       pill('settingTab', '返回播放设置', 'play') +
       '</div>';
-  if (tab === 'eq') body = equalizer() + pill('settingTab', '返回播放设置', 'play');
+  if (tab === 'eq') body = graphicEQ.panel() + pill('settingTab', '返回播放设置', 'play');
   if (tab === 'lyrics') body = lyricSettings();
   if (tab === 'layout') body = layoutSettings();
   if (tab === 'providers')
@@ -1022,20 +1071,12 @@ async function settingsContent(tab) {
     body = `<div class="welcome"><img src="logo.png"><h2>Kotobuki ${esc(version)}</h2><p>基于 MeloX 的 Windows 独立移植版 · GPLv3<br>非官方网易云音乐客户端</p><div class="row">${pill('open', '项目源码', 'source')}${pill('open', '上游 MeloX', 'upstream')}${pill('update', '检查更新')}${pill('open', '更新日志', 'releases')}${pill('notices', '开源许可')}</div></div><h3>键盘快捷键</h3><p>空格 播放或暂停　← / → 快进与后退　Ctrl + ← / → 切歌<br>↑ / ↓ 音量　L 歌词　Q 队列　M 迷你模式　F 沉浸模式　Ctrl + F 搜索</p><small>网易云音乐服务和曲目授权由服务方提供。音频指纹来自 @neteaseapireborn/api，音乐源、许可证与署名详见源码。</small>`;
   return body;
 }
-function updateEQ() {
-  if (ctx) eq.forEach((n, i) => n.gain.setTargetAtTime(prefs.eq[i], ctx.currentTime, 0.015));
-  persist();
-}
 function settingsChange(e) {
   const el = e.target,
-    { pref, nav: section, home, eq: band } = el.dataset;
-  if (band != null) {
-    prefs.eq[+band] = +el.value;
-    el.previousElementSibling.textContent = el.value;
-    return updateEQ();
-  }
+    { pref, nav: section, home } = el.dataset;
+  if (el.closest('.equalizer')) return graphicEQ.change(el);
   if (el.id === 'sysvol') {
-    rpc('volume', { value: el.value / 100 }).catch(problem);
+    playbackVolume.setSystem(el.value / 100);
     return;
   }
   if (home) {
@@ -1050,6 +1091,7 @@ function settingsChange(e) {
       else el.value = prefs[pref];
       return;
     }
+    const previous = prefs[pref];
     prefs[pref] =
       el.type === 'checkbox' ? el.checked : typeof defaults[pref] === 'number' ? +el.value : el.value;
     const lyricBox = el.closest('.lyricOptions');
@@ -1087,6 +1129,12 @@ function settingsChange(e) {
       setting?.focus({ preventScroll: true });
     }
     if (pref === 'speed') audio.playbackRate = prefs.speed;
+    if (pref === 'volumeMode') playbackVolume.apply();
+    if (pref === 'spatialMode') configureOutput();
+    if (pref === 'quality' && prefs.quality !== previous) reloadQuality().catch(problem);
+    if (pref === 'similar' || pref === 'mix') updateQueueModes();
+    if (['backdrop', 'backgroundQuality', 'rememberPage', 'spatialMode'].includes(pref)) playbackHints();
+    if (pref === 'rememberPage') prefs.lastPage = prefs.rememberPage && immersiveOpen ? sideMode : 'lyrics';
     if (pref === 'notifyLyrics' && el.checked) {
       const deny = () => {
         prefs.notifyLyrics = false;
@@ -1103,7 +1151,11 @@ function settingsChange(e) {
           })
           .catch(deny);
     }
-    if (pref === 'sink' && ctx) ctx.setSinkId(el.value).catch(problem);
+    if (pref === 'sink' && ctx)
+      ctx
+        .setSinkId(el.value)
+        .then(() => configureOutput())
+        .catch(problem);
     applyTheme();
     if (pref === 'melisma' || pref === 'motionPreset')
       renderLyricsPage(el.closest('.lyricOptions'), 'appearance');
@@ -1155,7 +1207,8 @@ function settingsChange(e) {
       ].includes(pref)
     )
       syncLyrics(true);
-    if (pref === 'backdrop' || pref === 'blur') backdrop.change(imgUrl(cover(nowTrack()), 800));
+    if (['backdrop', 'blur', 'backgroundQuality', 'backgroundMotion'].includes(pref))
+      backdrop.change(imgUrl(cover(nowTrack()), 800));
     barState();
   } else return;
   persist();
@@ -1180,11 +1233,6 @@ async function checkUpdate(manual) {
 Object.assign(actions, {
   settingTab: openSettings,
   update: () => checkUpdate(true),
-  preset: (k) => {
-    prefs.eq = presets[k].slice();
-    updateEQ();
-    refreshSettings();
-  },
   raise: (k) => {
     let i = prefs.home.indexOf(k);
     if (i > 0) {

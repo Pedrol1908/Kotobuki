@@ -1,6 +1,6 @@
 # Windows 功能核对
 
-核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。0.8.0 的多歌词源、桌面窗口与通知见[歌词功能](LYRICS.md)。0.7.0 的本地曲库、离线解码和恢复另见[本地功能清单](LOCAL.md)。新版与旧版歌词对照见[动画核对](MOTION.md)。0.6.0 的账号、下载和分享见[功能与验证范围](ACCOUNT.md)，0.5.0 的文字 PV 见[独立组件与许可](TextPV/README.md)，0.4.0 的音频更新见[音频移植说明](AUDIO.md)。界面详见[桌面布局对照](LAYOUT.md)和[动效验证方法](MOTION.md)。
+核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。0.9.0 的播放队列、音量与预设见[音频移植说明](AUDIO.md)。0.8.0 的多歌词源、桌面窗口与通知见[歌词功能](LYRICS.md)。0.7.0 的本地曲库、离线解码和恢复另见[本地功能清单](LOCAL.md)。新版与旧版歌词对照见[动画核对](MOTION.md)。0.6.0 的账号、下载和分享见[功能与验证范围](ACCOUNT.md)，0.5.0 的文字 PV 见[独立组件与许可](TextPV/README.md)，自动混音见[BeatNet 验证](AUDIO.md#智能混音)。界面详见[桌面布局对照](LAYOUT.md)和[动效验证方法](MOTION.md)。
 
 - **已实测** 表示至少验证了表中所列路径。实际测量值和范围以每行说明为准。
 - **部分验证** 包括模拟数据测试，表示还有账号、服务、设备或交互没有覆盖。
@@ -8,7 +8,7 @@
 - Rust 文件位于 [src](src/)，前端位于 [ui](ui/)。集成测试见 [smoke.js](tests/smoke.js)。本版的实际结果随 GitHub Release 提供。
 - 上游 `NeteaseDirectClient`、`NeteaseAPI`、`NeteaseSocialAPI` 和 `NeteaseListenTogetherAPI` 对应 [net.rs](src/net.rs)、[catalog.js](ui/catalog.js)、[social.js](ui/social.js)、[messages.js](ui/messages.js) 及 [together.js](ui/together.js)。构建时从 Swift 文件提取允许的接口路径，动态资源 ID 限于十进制。Windows 另有歌手列表兼容请求和音频指纹、登录、云盘上传等专用通道。
 
-0.8.0 的 166 项中，43 项实测了表中所列路径，87 项仅部分验证，另有 10 项替代实现、9 项 Windows 对应功能和 17 项 Apple 专属功能。模拟账号测试不会向网易云发起真实写入。
+0.9.0 的 166 项中，50 项实测了表中所列路径，80 项仅部分验证，另有 10 项替代实现、9 项 Windows 对应功能和 17 项 Apple 专属功能。模拟账号测试不会向网易云发起真实写入。
 
 | 序号 | 上游功能 | 状态 | 主要实现 | 核对说明 |
 | ---: | --- | --- | --- | --- |
@@ -92,29 +92,29 @@
 | 78 | 迷你播放器 | 已实测 | desktop.rs、style.css | 已测置顶紧凑条、大封面、下方歌词或队列和尺寸恢复。多屏切换仍需实机验证。 |
 | 79 | 竖屏播放器 | 替代实现 | desktop.rs、style.css | 置顶缩小窗口及响应式横竖布局。 |
 | 80 | 横屏播放器 | 替代实现 | desktop.rs、style.css | 置顶缩小窗口及响应式横竖布局。 |
-| 81 | 播放队列 | 部分验证 | player.js | 队列、插队、拖排与云随机排序。测试重复项保留和队列侧栏。 |
-| 82 | 添加到播放队列 | 部分验证 | player.js | 队列、插队、拖排与云随机排序。测试重复项保留和队列侧栏。 |
-| 83 | 播放队列排序 | 部分验证 | player.js | 队列、插队、拖排与云随机排序。测试重复项保留和队列侧栏。 |
-| 84 | 随机播放 | 部分验证 | player.js | 队列、插队、拖排与云随机排序。测试重复项保留和队列侧栏。 |
+| 81 | 播放队列 | 已实测 | player.js | 历史含当前歌曲，待播从下一首开始。三处队列尺寸、分区清除、保护当前项和暂停进度均已检查。 |
+| 82 | 添加到播放队列 | 已实测 | player.js | 插队后重读快照，重复曲目独立保留，关闭随机后恢复相对位置。 |
+| 83 | 播放队列排序 | 已实测 | player.js | 派发拖动事件，检查跨区重排和移动当前项时的游标及音频对象。触控板手感待验。 |
+| 84 | 随机播放 | 已实测 | player.js、app.js | 本地重复曲目打乱、插队、删除、快照读回及恢复原顺序。在线个性化排序需账号联测。 |
 | 85 | 列表循环 | 已实测 | player.js | 本地曲目自动切换路径从队尾返回首曲。 |
 | 86 | 单曲循环 | 已实测 | player.js | 本地曲目自动切换路径重播本曲，混音器不预载下一首。 |
 | 87 | 播放进度控制 | 已实测 | player.js、server.rs | 验证本地、线上跳转和越界 Range。 |
-| 88 | 系统音量控制 | 部分验证 | desktop.rs、player.js | Windows 默认设备音量、Web Audio 音量、媒体会话和设备变更事件。锁屏显示、耳机和不同驱动待实机联测。 |
-| 89 | 独立音量控制 | 部分验证 | desktop.rs、player.js | Windows 默认设备音量、Web Audio 音量、媒体会话和设备变更事件。锁屏显示、耳机和不同驱动待实机联测。 |
+| 88 | 系统音量控制 | 部分验证 | playback-controls.js、desktop.rs | 用模拟音量端点验证最后一次拖动生效、静音恢复和隐藏。自检禁止修改真实系统音量。外设音量键和驱动兼容性待验。 |
+| 89 | 独立音量控制 | 已实测 | playback-controls.js、player.js | 验证两处音量条同步、独立静音、恢复 41% 时的 Web Audio 主增益。未测音箱输出。 |
 | 90 | 后台播放 | 部分验证 | desktop.rs、player.js | Windows 默认设备音量、Web Audio 音量、媒体会话和设备变更事件。锁屏显示、耳机和不同驱动待实机联测。 |
 | 91 | 锁屏播放信息 | 部分验证 | desktop.rs、player.js | Windows 默认设备音量、Web Audio 音量、媒体会话和设备变更事件。锁屏显示、耳机和不同驱动待实机联测。 |
 | 92 | 系统媒体控制 | 部分验证 | desktop.rs、player.js | Windows 默认设备音量、Web Audio 音量、媒体会话和设备变更事件。锁屏显示、耳机和不同驱动待实机联测。 |
 | 93 | 耳机与音频路由处理 | 部分验证 | desktop.rs、player.js | Windows 默认设备音量、Web Audio 音量、媒体会话和设备变更事件。锁屏显示、耳机和不同驱动待实机联测。 |
-| 94 | 播放状态恢复 | 部分验证 | app.js、server.rs | 快照写入与读回已测，点击播放续播。 |
+| 94 | 播放状态恢复 | 部分验证 | app.js、player.js、server.rs | 保存、读回并重建随机队列，保留当前曲目和重复项。测试播放页记忆、定时暂停和进度快照，冷启动后的账号授权仍待核验。 |
 | 95 | 智能自动混音 | 部分验证 | src/beatnet、beatnet.js、mix-plan.js、automix.js | 上游 BeatNet 权重、整曲分段、评分与双轨控制已接入。[实测](AUDIO.md)覆盖合成音频、两种过渡、交接、暂停和打断。真实曲库与 Mac 双机听感待验。 |
 | 96 | 固定交叉淡化 | 已实测 | automix.js、mix-plan.js | 真实双轨播放，验证 3 秒淡化期间跳转、保留当前音轨、交接后保留新轨和取消预载。 |
 | 97 | 歌曲速度匹配 | 部分验证 | automix.js、mix-plan.js | 验证 120 和 126 BPM 的速度匹配、变速积分反解与播放速度恢复。实际保调听感待验。 |
-| 98 | 10 段图形均衡器 | 部分验证 | player.js、social.js | 31 Hz 到 16 kHz 十段滤波及七种预设，验证控件数量，未做声学测量。 |
-| 99 | 均衡器预设 | 部分验证 | player.js、social.js | 31 Hz 到 16 kHz 十段滤波及七种预设，验证控件数量，未做声学测量。 |
-| 100 | 流动光影背景 | 替代实现 | backdrop.js、style.css、desktop.rs | 原始网格与 WebGL、光影、静态模糊、节拍暗角和 Windows 屏幕常亮。 |
-| 101 | 模糊封面背景 | 替代实现 | backdrop.js、style.css、desktop.rs | 原始网格与 WebGL、光影、静态模糊、节拍暗角和 Windows 屏幕常亮。 |
+| 98 | 10 段图形均衡器 | 已实测 | equalizer.js、automix.js | 十段峰值滤波及前置增益。离线渲染 1 kHz 正弦，实测旁路、单段提升、前置衰减。尚未完成全频及设备测量。 |
+| 99 | 均衡器预设 | 已实测 | build.rs、equalizer.js | 从上游 Swift 提取 15 套预设，逐一应用。验证自定义小数增益、保存、关闭与旧版本迁移。 |
+| 100 | 流动光影背景 | 替代实现 | backdrop.js、style.css | 提取封面九宫格配色、13 个运动通道和光影叠加。实测时间跳转、重播一致性、强度变化与节电画质。WebGL 插值有别于 MeshGradient。 |
+| 101 | 模糊封面背景 | 替代实现 | backdrop.js、style.css | 验证切换至模糊封面会停止动态背景。模糊与色彩由浏览器合成。 |
 | 102 | 重拍暗角 | 部分验证 | beatnet.js、backdrop.js、style.css | 按上游模型和起音联合触发，检查脉冲和径向渐变，实际曲目视觉同步待验。 |
-| 103 | 播放器屏幕常亮 | 替代实现 | backdrop.js、style.css、desktop.rs | 原始网格与 WebGL、光影、静态模糊、节拍暗角和 Windows 屏幕常亮。 |
+| 103 | 播放器屏幕常亮 | 替代实现 | player.js、desktop.rs | 按关闭、播放器常亮和歌词页常亮控制 Windows 显示请求。已测状态判断，整机休眠和外接屏联测待完成。 |
 | 104 | 歌曲下载 | 部分验证 | library/transfers.rs、downloads.js、catalog.js | 自检样本经过三并发下载队列、索引和离线播放。实际账号授权与会员音质待验。 |
 | 105 | 歌曲多选下载 | 部分验证 | library/transfers.rs、downloads.js、catalog.js | 自检样本经过三并发下载队列、索引和离线播放。实际账号授权与会员音质待验。 |
 | 106 | 歌单批量下载 | 部分验证 | library/transfers.rs、downloads.js、catalog.js | 共用整页和多选下载队列。隔离样本已测，未下载真实整张列表。 |

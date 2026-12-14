@@ -384,6 +384,128 @@
       assert(!queue.length && current === -1, '清空播放队列');
     });
     await save();
+    await group('均衡器预设与音频输出', async () => {
+      const saved = structuredClone(prefs);
+      try {
+        const legacy = { eq: [1, -1, 0, 0, 0, 0, 0, 0, 0, 0] };
+        const migrated = structuredClone(defaults);
+        graphicEQ.restore(migrated, legacy);
+        assert(
+          migrated.eqEnabled && migrated.eqPreset === 'custom' && migrated.eq[1] === -1,
+          '保留旧版已生效的非零曲线',
+        );
+        graphicEQ.restore(migrated, {
+          eq: [NaN, -30, 18, ...Array(7).fill(0)],
+          eqEnabled: false,
+          eqPreamp: 18,
+        });
+        assert(
+          migrated.eqPreamp === 6 && migrated.eq.slice(0, 3).join() === '0,-12,12' && !migrated.eqEnabled,
+          '限制前置放大和频段的异常值',
+        );
+        assert(
+          eqFrequencies.join() === '31.25,62.5,125,250,500,1000,2000,4000,8000,16000' &&
+            Object.keys(eqCurves).length === 15,
+          '编译自 Swift 的十个中心频率和十五条曲线',
+        );
+        for (const [name, curve] of Object.entries(eqCurves)) {
+          graphicEQ.select(migrated, name);
+          assert(
+            [migrated.eqPreamp, ...migrated.eq].join() === curve.join() && graphicEQ.names[name],
+            '预设与原版曲线一致 · ' + name,
+          );
+        }
+        await go('settings', { tab: 'play' });
+        const control = (key) => $('[data-pref=' + key + ']', preferences);
+        const change = (el, value) => {
+          if (el.type === 'checkbox') el.checked = value;
+          else el.value = value;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        const preset = control('eqPreset'),
+          gain = $('[data-eq="5"]', preferences),
+          preamp = control('eqPreamp');
+        assert(
+          preset.options.length === 16 && $$('.equalizer [data-eq]', preferences).length === 10,
+          '播放页含自定义预设与十段调节',
+        );
+        change(control('eqEnabled'), true);
+        change(preset, 'bassBoost');
+        assert(
+          prefs.eqPreamp === -6 && prefs.eq.join() === '7,6,5,3,1,0,0,0,0,0' && preamp.value === '-6',
+          '低音增强同时应用前置衰减和各频段',
+        );
+        $('.equalizer', preferences).scrollIntoView({ block: 'center' });
+        await until(() => preferences.getAnimations().every((a) => !a.pending && a.playState !== 'running'));
+        await document.fonts.ready;
+        layout.equalizer = {
+          band: rect('#eq label'),
+          slider: rect('#eq input'),
+          spacing: rect('#eq label+label').x - rect('#eq label').right,
+        };
+        assert(
+          near(layout.equalizer.band.width, 58) &&
+            near(layout.equalizer.slider.height, 78) &&
+            near(layout.equalizer.spacing, 12),
+          '均衡器频段宽 58、间距 12、滑动范围 78',
+        );
+        await shot('equalizer');
+        change(gain, 3.5);
+        change(preamp, -2.5);
+        change(control('eqEnabled'), false);
+        assert(
+          prefs.eqPreset === 'custom' &&
+            preset.value === 'custom' &&
+            prefs.eq[5] === 3.5 &&
+            gain.title === '3.5 dB' &&
+            prefs.eqPreamp === -2.5,
+          '手动调节切到自定义，关闭后保留小数增益',
+        );
+        await persist(true);
+        const stored = (await rpc('init')).state.prefs;
+        const restored = { ...defaults, ...stored };
+        graphicEQ.restore(restored, stored);
+        assert(
+          !restored.eqEnabled &&
+            restored.eqPreset === 'custom' &&
+            restored.eq[5] === 3.5 &&
+            restored.eqPreamp === -2.5,
+          '重载保存的自定义曲线、开关与前置放大',
+        );
+        async function measure(enabled, preamp) {
+          const c = new OfflineAudioContext(1, 48000, 48000);
+          const g = graphicEQ.create(c, c.destination, {
+            eqEnabled: enabled,
+            eqPreamp: preamp,
+            eq: eqFrequencies.map((f) => (f === 1000 ? 6 : 0)),
+          });
+          const signal = c.createOscillator(),
+            level = c.createGain();
+          signal.frequency.value = 1000;
+          level.gain.value = 0.01;
+          signal.connect(level).connect(g.input);
+          signal.start();
+          const samples = (await c.startRendering()).getChannelData(0).subarray(24000);
+          return +(
+            10 * Math.log10(samples.reduce((sum, v) => sum + v * v, 0) / samples.length / 0.00005)
+          ).toFixed(3);
+        }
+        const result = (report.equalizer = {
+          bypass: await measure(false, -3),
+          boost: await measure(true, 0),
+          combined: await measure(true, -3),
+        });
+        assert(
+          near(result.bypass, 0, 0.1) && near(result.boost, 6, 0.1) && near(result.combined, 3, 0.1),
+          '48 kHz 离线正弦输出实测旁路 0、单段 +6、叠加前置 +3 dB',
+        );
+      } finally {
+        preferences.close();
+        prefs = saved;
+        equalizerGraph?.update(prefs);
+        persist();
+      }
+    });
     await group('悬浮歌词双窗口', async () => {
       const saved = structuredClone(prefs);
       const snapshots = {};
@@ -969,6 +1091,66 @@
         prefs.backdrop = 'light';
         await backdrop.change('logo.png');
         assert(['mesh', 'layers'].includes($('#backdrop').dataset.renderer), '流动光影背景');
+        assert(
+          backdrop.budget('mesh', 'automatic', true).limit === 640 &&
+            backdrop.budget('mesh', 'standard', false).limit === 960 &&
+            backdrop.budget('mesh', 'high', false).hz === 60 &&
+            backdrop.budget('light', 'low', false).limit === 320 &&
+            backdrop.budget('light', 'standard', false, true).hz === 30,
+          '四档画质与节电降级沿用桌面端预算',
+        );
+        const palette = backdrop.lightPalette(cover);
+        assert(
+          palette.colors.length === 27 &&
+            palette.colors.every((x) => x >= 0 && x <= 0.54) &&
+            near(Math.max(...palette.luminous), 0.9, 0.001),
+          '封面九宫格调色与主光色亮度',
+        );
+        const quality = prefs.backgroundQuality;
+        const sampleLight = (at, intensity) => {
+          audio.currentTime = at;
+          prefs.backgroundMotion = intensity;
+          let values;
+          if (gl)
+            canvas.addEventListener(
+              'meshdraw',
+              () => {
+                values = pixels();
+              },
+              { once: true },
+            );
+          backdrop.resize();
+          return values;
+        };
+        prefs.backgroundQuality = 'standard';
+        const baseline = sampleLight(0.1, 0.4),
+          different = sampleLight(3.2, 0.4),
+          strong = sampleLight(3.2, 1.4),
+          again = sampleLight(0.1, 0.4);
+        const delta = (a, b) => (a ? a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) : null);
+        metrics.lightSeekDelta = delta(baseline, different);
+        metrics.lightMotionDelta = delta(strong, different);
+        assert(
+          !gl ||
+            (Math.max(canvas.width, canvas.height) === 512 &&
+              baseline.some((v) => v > 0) &&
+              gl.getError() === gl.NO_ERROR),
+          '流动光影标准画质绘制九点网格',
+        );
+        assert(
+          !gl ||
+            (delta(baseline, again) === 0 &&
+              (reduced ? metrics.lightSeekDelta === 0 : metrics.lightSeekDelta > 0)),
+          '光影随播放进度变化，回到同一时刻时恢复相同采样',
+        );
+        assert(!gl || metrics.lightMotionDelta > 0, '动态强度调整改变光影采样');
+        prefs.backgroundMotion = 1;
+        prefs.backgroundQuality = 'low';
+        await backdrop.change('logo.png');
+        assert(!gl || Math.max(canvas.width, canvas.height) === 320, '流动光影低画质切换到 320 像素长边');
+        prefs.backgroundQuality = quality;
+        await backdrop.change('logo.png');
+        await shot('flowing-light');
         prefs.backdrop = 'mesh';
         await backdrop.change('logo.png');
         lyrics = parseLyric(
@@ -1079,14 +1261,314 @@
         side('queue');
         await wait(420);
         assert(!panel.hidden && !panel.inert && $('.queueList', panel), '侧栏收起时反向展开');
+        assert(
+          near(rect('#panel .queueTools button').top, 7) &&
+            near(rect('#panel .queueTools button').height, 38) &&
+            near(rect('#panel .qItem img').width, 34) &&
+            hit('#panel [data-a=autoMix]'),
+          '主窗口队列 7 点顶部间距与可点击的过渡开关',
+        );
         side('');
       } finally {
         prefs.melisma = newRenderer;
         applyTheme();
         prefs.offset = 0;
         prefs.backdrop = 'mesh';
+        prefs.backgroundMotion = 1;
+        prefs.backgroundQuality = 'automatic';
         full(false);
         side('');
+        clearQueue();
+      }
+    });
+    await group('队列分区、随机顺序与播放页', async () => {
+      const saved = structuredClone(prefs);
+      try {
+        const track = tracks.find((t) => t.local && t.dt === 4000);
+        const items = Array.from({ length: 22 }, (_, i) => ({
+          ...track,
+          name: track.name + ' · ' + (i + 1),
+        }));
+        prefs.mix = 'off';
+        prefs.loop = 0;
+        prefs.rememberPage = true;
+        await playSet(items, 3);
+        await until(() => audio.currentTime > 0.05);
+        await toggle(false);
+        const active = audio,
+          song = nowTrack(),
+          position = audio.currentTime;
+        assert(previousRestarts(5.01) && !previousRestarts(5), '上一首重播以超过五秒为界');
+        prefs.previousRestarts = false;
+        assert(!previousRestarts(12), '可关闭上一首重播当前歌曲');
+        full(true);
+        side('queue');
+        await wait(620);
+        const host = $('#fullQueue');
+        const list = $('.queueList', host);
+        assert(
+          $$('.qItem', host).length === 22 &&
+            $('.historyHeader', host) &&
+            $('.current', host).dataset.v === '3' &&
+            $('.current', host).nextElementSibling.matches('.upcomingHeader'),
+          '历史含当前项，继续播放从下一项开始',
+        );
+        assert(
+          near(rect('#fullQueue .queueInfo').height, 44) &&
+            near(rect('#fullQueue .queueTools button').height, 38) &&
+            near(rect('#fullQueue .qItem img').width, 34) &&
+            near(rect('#fullQueue .queueTools button').top, 86),
+          '沉浸队列标题、按钮、封面和顶部间距',
+        );
+        assert(
+          near(rect('#fullQueue .upcomingHeader').top, list.getBoundingClientRect().top),
+          '长队列打开时定位到继续播放标题',
+        );
+        list.scrollTop = 0;
+        await shot('queue-history');
+        const buttons = $$('.queueTools button', host);
+        actions.similarToggle();
+        assert(
+          buttons[0].getAttribute('aria-pressed') === String(prefs.similar) && list.scrollTop === 0,
+          '连播开关更新时保留滚动位置',
+        );
+        actions.similarToggle();
+        actions.queueItemMore(current, $('.current button', host));
+        assert($('[data-a=queued]', pop) && !$('[data-a=dequeue]', pop), '当前项操作菜单禁止移除');
+        pop.hidden = true;
+        const move = (a, b) => {
+          const dataTransfer = new DataTransfer();
+          const rows = $$('.qItem', host);
+          rows[a].dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
+          rows[b].dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer }));
+        };
+        move(0, 6);
+        assert(current === 2 && nowTrack() === song && audio === active, '跨区拖动后保留播放项和音频实例');
+        move(2, 4);
+        assert(current === 4 && nowTrack() === song, '拖动当前歌曲同步修改队列游标');
+        actions.dequeue(current);
+        actions.clearSection('history');
+        assert(
+          queue.length === 18 &&
+            current === 0 &&
+            nowTrack() === song &&
+            $('.historyHeader button', host).disabled,
+          '清除历史保留当前和后续的重复曲目',
+        );
+        await actions.shuffle();
+        enqueue([song], true);
+        const inserted = queue[1];
+        assert(inserted !== song && originalQueue[1] === inserted, '随机时插入同一首歌独立保留两条记录');
+        const order = originalQueue.map((t) => t.name);
+        await persist(true);
+        const state = (await rpc('init')).state;
+        restoreQueue(state);
+        assert(
+          state.originalOrder.length === 19 &&
+            originalQueue.map((t) => t.name).join() === order.join() &&
+            originalQueue[1] === queue[1],
+          '重载快照还原重复曲目的原始顺序',
+        );
+        const activeRow = nowTrack();
+        const removed = queue[2];
+        actions.dequeue(2);
+        await actions.shuffle();
+        assert(
+          !prefs.shuffle &&
+            current === 0 &&
+            queue.length === 18 &&
+            nowTrack() === activeRow &&
+            !queue.includes(removed),
+          '关闭随机后不复活已移除曲目',
+        );
+        actions.clearSection('upcoming');
+        assert(
+          queue.length === 1 &&
+            nowTrack() === activeRow &&
+            $('.upcomingHeader button', host).disabled &&
+            $('.queueEmpty', host),
+          '清除待播项保留当前项并显示空队列',
+        );
+        assert(
+          active === audio && audio.paused && near(audio.currentTime, position, 0.02),
+          '清除、重排和随机切换不影响暂停进度',
+        );
+        await step(-1);
+        assert(audio === active && audio.currentTime < 0.01, '顺序首曲执行上一首回到开头');
+        await toggle(true);
+        await until(() => audio.currentTime > 0.05);
+        await step(1);
+        assert(
+          audio === active && audio.paused && audio.currentTime < 0.01 && current === 0,
+          '顺序队尾点击下一首停止并归零',
+        );
+        full(false);
+        full(true);
+        assert(sideMode === 'queue' && !host.hidden, '重新打开播放页恢复队列');
+        side('');
+        full(false);
+        full(true);
+        assert(sideMode === '' && $('#immersive').classList.contains('solo'), '可恢复仅封面播放页');
+        prefs.rememberPage = false;
+        full(false);
+        full(true);
+        assert(sideMode === 'lyrics', '不记忆时默认返回歌词页');
+      } finally {
+        full(false);
+        side('');
+        clearQueue();
+        prefs = saved;
+        applyTheme();
+        persist();
+      }
+    });
+    await group('播放设置、设备与屏幕常亮', async () => {
+      const saved = structuredClone(prefs);
+      try {
+        await go('settings', { tab: 'play' });
+        const change = (pref, value) => {
+          const el = $('[data-pref="' + pref + '"]', preferences);
+          if (el.type === 'checkbox') el.checked = value;
+          else el.value = value;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        const shown = (key) => !!$('[data-pref="' + key + '"]', preferences)?.getClientRects().length;
+        assert(
+          shown('quality') &&
+            shown('previousRestarts') &&
+            shown('volumeMode') &&
+            shown('spatialMode') &&
+            shown('awake'),
+          '音质与控制、空间音频和播放器选项',
+        );
+        await shot('playback');
+        change('backdrop', 'light');
+        assert(shown('beat') && shown('backgroundQuality'), '流动光影可调重拍暗角与背景画质');
+        change('backgroundMotion', 1.3);
+        change('backgroundQuality', 'low');
+        assert(
+          prefs.backgroundMotion === 1.3 &&
+            prefs.backgroundQuality === 'low' &&
+            $('.qualityDetail', preferences).textContent.includes('电量'),
+          '背景动态强度和画质即时切换说明',
+        );
+        change('backdrop', 'still');
+        assert(!shown('beat') && !shown('backgroundQuality'), '模糊封面隐藏重拍和渲染画质');
+        change('backdrop', 'mesh');
+        assert(!shown('beat') && shown('backgroundQuality'), '网格背景独立显示画质');
+        change('rememberPage', true);
+        assert(
+          $('.rememberDetail', preferences).textContent.includes('恢复封面'),
+          '播放页记忆说明与设置同步',
+        );
+        assert(
+          keepAwake('player', true, true, 'queue') &&
+            !keepAwake('player', true, false, 'lyrics') &&
+            !keepAwake('disabled', true, true, 'lyrics') &&
+            keepAwake('lyrics', true, true, 'lyrics') &&
+            !keepAwake('lyrics', true, true, 'queue') &&
+            !keepAwake('player', false, true, 'lyrics'),
+          '常亮区分页面、前台与播放状态',
+        );
+        const endpoint = { maxChannelCount: 6 };
+        assert(
+          configureOutput(endpoint, 'automatic') === 6 &&
+            endpoint.channelInterpretation === 'speakers' &&
+            configureOutput(endpoint, 'multichannelOnly') === 6 &&
+            endpoint.channelInterpretation === 'discrete' &&
+            configureOutput(endpoint, 'disabled') === 2,
+          '模拟 5.1 设备的扬声器、独立通道与立体声路由',
+        );
+        change('volumeMode', 'hidden');
+        assert(
+          !$('.volumeBar') && !$('#fullVolume').getClientRects().length,
+          '隐藏音量时移除两个播放器中的音量条',
+        );
+        let hardware = 0.37;
+        const calls = [];
+        const vol = makeVolumeController(async (value) => {
+          if (value == null) return hardware;
+          calls.push(value);
+          await wait(16);
+          return (hardware = value);
+        });
+        vol.set(0.8);
+        assert(!calls.length && vol.gain() === 1, '隐藏时不更改系统音量');
+        prefs.volumeMode = 'system';
+        await vol.refresh();
+        assert(vol.value() === 0.37 && vol.gain() === 1 && prefs.volume === 0, '系统模式不叠加独立音量衰减');
+        const first = vol.set(0.12);
+        vol.set(0.9);
+        vol.set(0.68);
+        await first;
+        assert(calls.join() === '0.12,0.68' && hardware === 0.68, '模拟系统音量快速拖动按序写入最新值');
+        await vol.mute();
+        assert(hardware === 0, '系统模式静音');
+        await vol.mute();
+        assert(hardware === 0.68, '系统模式恢复上次音量');
+        change('volumeMode', 'independent');
+        vol.set(0.41);
+        vol.mute();
+        vol.mute();
+        await wait(175);
+        report.volume = {
+          gain: output.gain.value,
+          level: vol.value(),
+          main: $('#volume').value,
+          immersive: $('#largeVolume').value,
+        };
+        assert(
+          near(output.gain.value, 0.41, 0.001) &&
+            hardware === 0.68 &&
+            $('#volume').value === '41' &&
+            $('#largeVolume').value === '41',
+          '独立音量控制音频增益并同步两处音量条',
+        );
+        vol.set(0);
+        await wait(160);
+        assert(near(output.gain.value, 0, 0.001) && !Number($('#volume').value), '独立音量可以恢复静音');
+      } finally {
+        preferences.close();
+        prefs = saved;
+        applyTheme();
+        await playbackVolume.apply();
+        persist();
+      }
+    });
+    await group('定时停止播放', async () => {
+      try {
+        actions.sleepTimer();
+        await until(() => dialog.getAnimations().every((a) => a.playState !== 'running' && !a.pending));
+        assert(
+          $$('.timerChoices [data-a=timerStart]')
+            .map((b) => b.dataset.v)
+            .join() === '15,30,45,60,120' && near(dialog.getBoundingClientRect().width, 360),
+          'Mac 定时关闭面板的五个时长选项与 360 宽度',
+        );
+        actions.timerStart(30);
+        assert(
+          !dialog.open && near(sleepTimer.deadline - Date.now(), 1800000, 500),
+          '按所选分钟数计算到期时间',
+        );
+        actions.sleepTimer();
+        await shot('sleep-timer');
+        actions.timerCancel();
+        assert(!sleepTimer.deadline && !dialog.open, '取消定时关闭');
+        const song = tracks.find((t) => t.local && t.dt === 4000);
+        await playSet([song]);
+        await until(() => audio.currentTime > 0.06);
+        sleepTimer.start(0.15);
+        await until(() => audio.paused && !sleepTimer.deadline);
+        const time = audio.currentTime;
+        await wait(250);
+        const state = (await rpc('init')).state;
+        assert(
+          time > 0.12 && near(audio.currentTime, time, 0.02) && near(state.position, time, 0.02),
+          '到期暂停真实音频并保留进度快照',
+        );
+      } finally {
+        sleepTimer.cancel();
+        dialog.close();
         clearQueue();
       }
     });
@@ -1577,6 +2059,12 @@
         actions.queue();
         await until(() => innerHeight > 420 && settled());
         await shot('mini-queue');
+        assert(
+          near(rect('#miniPanel .queueTools button').height, 32) &&
+            near(rect('#miniPanel .qItem img').width, 38) &&
+            near(rect('#miniPanel .queueInfo').height, 44),
+          '迷你队列 32 高按钮、38 封面和 44 高标题',
+        );
         assert(hit('#miniPanel [data-a=autoMix]') && near(rect('#miniPanel').y, 320), '大封面下展开队列');
         actions.miniArt();
         await until(() => near(innerHeight, 145) && settled());
@@ -1695,6 +2183,34 @@
       seek(Math.min(duration() / 2, 42));
       await wait(500);
       assert(audio.currentTime > 2, '线上音频跳转');
+      const initialQuality = prefs.quality,
+        initialCount = counts[t.id];
+      const firstAudio = audio;
+      await toggle(false);
+      const at = audio.currentTime;
+      try {
+        prefs.quality = 'standard';
+        await reloadQuality();
+        await until(() => audio.readyState >= 2 && !audio.seeking);
+        assert(
+          audio !== firstAudio &&
+            audio.paused &&
+            near(audio.currentTime, at, 0.5) &&
+            counts[t.id] === initialCount,
+          '线上切换音质保留暂停进度和播放次数',
+        );
+        const secondAudio = audio;
+        prefs.quality = initialQuality;
+        await toggle(true);
+        await reloadQuality();
+        await until(() => !audio.paused && audio.currentTime > at);
+        assert(
+          audio !== secondAudio && current === 0 && nowTrack().id === t.id && counts[t.id] === initialCount,
+          '播放中恢复原音质后从当前位置继续且不重复计次',
+        );
+      } finally {
+        prefs.quality = initialQuality;
+      }
       await go('home');
       await until(() => $('#toast').hidden);
       await shot('playing-home');
@@ -1748,7 +2264,26 @@
           hit('#switcher [data-a=lyrics]'),
         '队列与歌词切换及连播控件',
       );
-      full(false);
+      const albumLink = $('#fullQueue .current .musicCredit[data-v^="album/"]');
+      assert(
+        albumLink && $('#fullQueue .current .musicCredit[data-v^="artist/"]') && $('.artMeta .musicCredit'),
+        '当前队列行和播放信息分别链接歌手与专辑',
+      );
+      assert(
+        !linkedCredit({ ...t, program: true }).includes('data-a=') &&
+          !linkedCredit({ ...t, local: true, id: 'local:1' }).includes('data-a='),
+        '播客与本地曲目不生成错误的在线链接',
+      );
+      const beforeCredit = audio;
+      await actions.musicCredit(albumLink.dataset.v);
+      assert(
+        !immersiveOpen &&
+          route.name === 'detail' &&
+          route.arg.kind === 'album' &&
+          route.arg.id === album(t).id &&
+          beforeCredit === audio,
+        '从队列进入真实专辑详情并保留当前播放',
+      );
       await toggle(false);
       try {
         await resize('tall', 980, 678);

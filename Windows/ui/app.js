@@ -121,6 +121,8 @@ const defaults = {
   quality: 'exhigh',
   download: 'exhigh',
   volume: 0.63,
+  volumeMode: 'system',
+  spatialMode: 'automatic',
   speed: 1,
   loop: 1,
   shuffle: false,
@@ -139,9 +141,15 @@ const defaults = {
   mixCurve: 'equalPower',
   fade: 8,
   eq: Array(10).fill(0),
+  eqEnabled: false,
+  eqPreset: 'flat',
+  eqPreamp: 0,
+  rememberPage: false,
+  lastPage: 'lyrics',
+  previousRestarts: true,
   sync: false,
   cache: 0,
-  awake: false,
+  awake: 'lyrics',
   style: 'apple',
   melisma: true,
   flowSize: 27,
@@ -201,6 +209,8 @@ const defaults = {
   lyricSize: 29,
   blur: true,
   backdrop: 'mesh',
+  backgroundMotion: 1,
+  backgroundQuality: 'automatic',
   beat: false,
   shrink: true,
   miniLarge: false,
@@ -285,7 +295,7 @@ let toastJob;
 const actions = {},
   levels = {
     standard: '标准',
-    exhigh: '极高',
+    exhigh: '高品质',
     lossless: '无损',
     hires: 'Hi-Res',
     jyeffect: '高清环绕声',
@@ -343,6 +353,7 @@ function persist(now = false) {
   const state = {
     prefs: { ...prefs, ...togetherRoom.saved },
     queue: queue.map(snapshotTrack),
+    originalOrder: queueOrder(),
     current,
     historyList: historyList.map(snapshotTrack),
     recentStarts,
@@ -522,6 +533,7 @@ Object.assign(actions, {
         pill('nav', '个性化新歌', 'personal', 'music') +
         pill('together', '一起听', '', 'radio') +
         pill('recognize', '听歌识曲', '', 'mic') +
+        pill('sleepTimer', sleepTimer.deadline ? '定时关闭（已开启）' : '定时关闭', '', 'clock') +
         pill('mini', '迷你播放器', '', 'mini') +
         pill('floating', '桌面歌词', '', 'lyrics'),
     ),
@@ -690,6 +702,11 @@ async function boot() {
   await localMusic.load();
   const st = data.state || {};
   prefs = { ...structuredClone(defaults), ...st.prefs };
+  graphicEQ.restore(prefs, st.prefs);
+  if (st.prefs && !Object.hasOwn(st.prefs, 'volumeMode')) prefs.volumeMode = 'independent';
+  if (typeof prefs.awake === 'boolean') prefs.awake = prefs.awake ? 'player' : 'disabled';
+  if (isTest) prefs.volumeMode = 'independent';
+  backdrop.setLowPower(data.lowPower);
   if (st.prefs && !Object.hasOwn(st.prefs, 'floatAlpha') && Number.isFinite(st.prefs.opacity)) {
     prefs.floatAlpha = Math.min(1, Math.max(0, st.prefs.opacity));
     if (prefs.floatAlpha !== 0.86) prefs.floatBack = 'dark';
@@ -704,8 +721,7 @@ async function boot() {
   prefs.fade = Math.min(20, Math.max(3, prefs.fade));
   for (const s of data.sources || []) registerSource(s);
   if (!Object.hasOwn(sources, prefs.source)) prefs.source = 'netease';
-  queue = st.queue || [];
-  current = st.current ?? -1;
+  restoreQueue(st);
   historyList = st.historyList || [];
   recentStarts = st.recentStarts || [];
   searches = st.searches || [];

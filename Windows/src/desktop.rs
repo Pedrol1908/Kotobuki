@@ -363,6 +363,10 @@ fn open_picker(folder: bool, lyrics: bool) -> Result<Vec<PathBuf>> {
         Ok(files)
     }
 }
+pub fn low_power() -> bool {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut status).is_ok() && status.SystemStatusFlag == 1 }
+}
 pub fn volume(value: Option<f64>) -> Result<f32> {
     unsafe {
         let mm: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
@@ -658,13 +662,14 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                         }
                         "home" | "player" | "results" | "library" | "queue" | "playlist"
                         | "floating" | "floating-controls" | "lyric-options" | "artists-local"
-                        | "local-table" | "smart-list" | "melisma" | "duet" | "inspector"
-                        | "account" | "narrow" | "wide" | "miniature" | "playing-home"
-                        | "onboarding" | "settings" | "light" | "large-player" | "beatnet"
-                        | "podcasts" | "episode" | "discovery" | "mini-art" | "mini-queue"
-                        | "mini-lyrics" | "pv-blue" | "pv-pixel" | "pv-crayon" | "eva"
-                        | "excerpt" | "downloads" | "messages" | "contacts" | "together"
-                        | "room" | "eva-latin" | "skyline"
+                        | "equalizer" | "queue-history" | "local-table" | "smart-list"
+                        | "playback" | "sleep-timer" | "flowing-light" | "melisma" | "duet"
+                        | "inspector" | "account" | "narrow" | "wide" | "miniature"
+                        | "playing-home" | "onboarding" | "settings" | "light" | "large-player"
+                        | "beatnet" | "podcasts" | "episode" | "discovery" | "mini-art"
+                        | "mini-queue" | "mini-lyrics" | "pv-blue" | "pv-pixel" | "pv-crayon"
+                        | "eva" | "excerpt" | "downloads" | "messages" | "contacts"
+                        | "together" | "room" | "eva-latin" | "skyline"
                             if matches!(kind, Kind::Test | Kind::TestLyrics) =>
                         {
                             if let Some(sender) = sender {

@@ -1,6 +1,6 @@
 # Kotobuki · MeloX for Windows
 
-**[下载 Windows 0.8.0，含非商用文字 PV 组件](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.8.0/Kotobuki-Windows-x64-with-TextPV.zip)**　[单独下载 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.8.0/Kotobuki-Windows-x64.exe)　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
+**[下载 Windows 0.9.0，含非商用文字 PV 组件](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.9.0/Kotobuki-Windows-x64-with-TextPV.zip)**　[单独下载 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.9.0/Kotobuki-Windows-x64.exe)　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
 
 Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windows 移植版。基于北京时间 2026 年 12 月 12 日的 [`0b5ee73`](https://github.com/youshen2/MeloX/commit/0b5ee73a9d0adfc4e35620059c90db033efa0460)，保留原始提交历史和 Apple 平台工程。[GitHub fork](https://github.com/Pedrol1908/MeloX) 单独保留上游基线。
 
@@ -21,6 +21,13 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 | 音量 | ↑ 或 ↓ |
 | 歌词、队列、迷你窗口、沉浸窗口 | L、Q、M、F |
 | 搜索、设置、关闭面板 | Ctrl + F、Ctrl + 逗号、Esc |
+
+## 0.9.0 播放队列、均衡器与背景动画
+
+- **队列**　按 Q 打开，向上滚动查看历史。历史和待播可分别清除，当前歌曲不会被移除。可以拖动重排，点击在线曲目的歌手或专辑查看详情。随机播放也会保存原顺序。
+- **音量**　首次使用默认控制 Windows 默认播放设备的系统音量，会影响其他应用。升级时保留原有独立音量。可在「设置 → 播放 → 音量控制」切换。多声道使用设备支持的输出布局，空间音效由 Windows 和驱动处理。
+- **均衡器**　「设置 → 播放」中可以选择 15 套上游预设，横向滚动调整十个频段。手动调整前置放大或频段会转为自定义。关闭后仍保留曲线。[音频设置与实测](Windows/AUDIO.md)
+- **背景与播放控制**　流动光影按封面九个区域取色，跟随播放进度。可调动效强度、背景画质、屏幕常亮及播放页记忆。在线歌曲切换音质时保留进度。左下「… → 定时关闭」可选择 15 分钟至 2 小时后暂停。
 
 ## 0.8.0 悬浮歌词、动画和多歌词源
 
@@ -55,8 +62,8 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 
 ## 0.4.0 智能过渡与识曲
 
-- 在「设置 → 播放 → 自动过渡」选择智能过渡或固定交叉淡化。智能模式使用上游 BeatNet 原始权重，根据两首歌的节奏、能量、频谱和响度计算切入点。设置页底部可查看节拍分析详情。首次使用默认关闭自动过渡。
-- 启用智能过渡或节拍暗角可能额外读取整首流媒体音频。关闭「分析流媒体歌曲」即可限制流量。文件大小、时长、授权和解码限制请见[音频实现与实测](Windows/AUDIO.md)。
+- 在「设置 → 播放 → 自动混音」选择智能混音或固定交叉淡化。智能模式使用上游 BeatNet 原始权重，根据两首歌的节奏、能量、频谱和响度计算切入点。设置页底部可查看节拍分析详情。首次使用默认关闭自动混音。
+- 启用智能混音或重拍暗角可能额外读取整首流媒体音频。关闭「分析网络歌曲」即可限制流量。文件大小、时长、授权和解码限制请见[音频实现与实测](Windows/AUDIO.md)。
 - 「设置 → 功能」可以添加近期云村热播、地区热门、雷达歌单或喜爱歌曲推荐。广播页显示编辑推荐和最新节目，打开播客可搜索当前页的节目标题、播客名和简介。
 - 在「听歌识曲」选择持续识别，点击麦克风或系统声音后才请求访问。点击「结束识别」或关闭窗口停止采集。
 
@@ -73,14 +80,14 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 
 点击底栏封面或按 F 展开播放器，按 L、Q 在歌词、队列与纯封面之间切换。暂停时封面缩小，恢复时回弹。按 M 可在主窗口和置顶迷你窗口之间切换。
 
-- 「设置 → 播放」可选择封面流体网格、流动光影或模糊封面。流体网格使用 [上游原始网格](MeloXDesktop/Features/Player/Background/AppleMusicBackdrop) 和 WebGL。关闭「背景随播放流动」可固定背景。WebGL 或封面纹理不可用时会切到分层背景。
+- 「设置 → 播放」可选择 Apple Music、流动光影或模糊封面。Apple Music 背景使用 [上游原始网格](MeloXDesktop/Features/Player/Background/AppleMusicBackdrop) 和 WebGL。关闭「背景随播放流动」可固定背景。WebGL 或封面纹理不可用时会切到分层背景。
 - 「歌词样式 → 流动歌词」采用弹簧换行、按方向逐行错开、逐字高亮和长音缩放。滚动查看别的歌词后会自动恢复跟随。
 - 程序遵循 Windows 的「动画效果」设置。若展开和滚动都是瞬间完成，可在 Windows 11 的「设置 → 辅助功能 → 视觉效果」检查该选项。
 - Windows 用 WebView2 和 Win32 重现上游的动效，字体、画面合成、驱动及刷新率会影响结果。[动画实现与验证范围](Windows/MOTION.md)
 
 ## 版本范围
 
-0.8.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、公开播客播放、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。BeatNet 已用合成音频验证，尚未与同一曲库在 Mac 上逐曲比较。文字 PV 在 Windows 上的字体、合成和部分效果尚有差异。Apple Watch、实时活动和灵动岛等没有 Windows 原生等价物。详见 [166 项上游功能对照](Windows/PORTING.md)。
+0.9.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、公开播客播放、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。BeatNet 已用合成音频验证，尚未与同一曲库在 Mac 上逐曲比较。文字 PV 在 Windows 上的字体、合成和部分效果尚有差异。Apple Watch、实时活动和灵动岛等没有 Windows 原生等价物。详见 [166 项上游功能对照](Windows/PORTING.md)。
 
 - 设置、播放快照、音乐索引和 WebView2 用户数据位于 `%LOCALAPPDATA%\Kotobuki`。网易云会话使用 Windows DPAPI 按当前用户加密。播放器历史、音乐路径和偏好是本地明文数据。
 - 下载目录为 `%USERPROFILE%\Music\Kotobuki`。只导入信任的音乐源包。外部音源收到使用该音源时的搜索词和相应请求。

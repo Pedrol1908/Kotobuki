@@ -22,7 +22,7 @@ const autoMix = (() => {
     });
     const level = ctx.createGain();
     level.gain.value = gain;
-    node.connect(level).connect(eq[0]);
+    node.connect(level).connect(equalizerGraph.input);
     a.deck = { chain, bands, level };
     a.preservesPitch = true;
     a.playbackRate = prefs.speed;
@@ -283,6 +283,12 @@ const autoMix = (() => {
     cancel();
     tick();
   }
+  function queueChanged() {
+    // Removing history must not cut off a crossfade between two retained songs.
+    if (running?.handed || (running && running.track === following())) return;
+    if (running || (job && job.track !== following())) cancel();
+    tick();
+  }
   function analyze() {
     if (running) return;
     cancel();
@@ -306,6 +312,7 @@ const autoMix = (() => {
     resume,
     cancel,
     change,
+    queueChanged,
     primaryChanged,
     analyze,
     get analysis() {

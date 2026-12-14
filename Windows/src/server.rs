@@ -63,7 +63,7 @@ impl App {
         match arg(&p, "op") {
             "init" => Ok(
                 json!({"state":fs::read(state).ok().and_then(|b|serde_json::from_slice::<V>(&b).ok()),
-                "tracks":self.library.list(),"sources":sources::list(&self.dir),"logged":net.logged_in(),"version":env!("CARGO_PKG_VERSION"),"textPV":crate::pv::load(&self.dir).is_some()}),
+                "tracks":self.library.list(),"sources":sources::list(&self.dir),"logged":net.logged_in(),"version":env!("CARGO_PKG_VERSION"),"textPV":crate::pv::load(&self.dir).is_some(),"lowPower":desktop::low_power()}),
             ),
             "save" => {
                 net::save(&state, &serde_json::to_vec(&p["state"])?)?;
@@ -144,6 +144,8 @@ impl App {
             "upload" if !self.test => self.library.upload(net, key),
             "jobs" => Ok(self.library.jobs()),
             "cancel" => Ok(json!(self.library.cancel(key, arg(&p, "request")))),
+            "lowPower" => Ok(json!(desktop::low_power())),
+            "volume" if self.test && p["value"].is_number() => bail!("自检禁止修改系统音量"),
             "volume" => Ok(json!(desktop::volume(p["value"].as_f64())?)),
             "open" => {
                 let dest = match key {
@@ -151,6 +153,7 @@ impl App {
                     "upstream" => "https://github.com/youshen2/MeloX".into(),
                     "releases" => "https://github.com/Pedrol1908/Kotobuki/releases".into(),
                     "source" => "https://github.com/Pedrol1908/Kotobuki".into(),
+                    "sound" if !self.test => "ms-settings:sound".into(),
                     _ => bail!("未知地址"),
                 };
                 desktop::open(&dest)?;
@@ -307,6 +310,9 @@ impl App {
             ),
             "floating.css" => bytes(include_bytes!("../ui/floating.css"), "text/css"),
             "floating.js" => bytes(include_bytes!("../ui/floating.js"), js),
+            "curves.js" => bytes(include_bytes!(concat!(env!("OUT_DIR"),"/curves.js")),js),
+            "equalizer.js" => bytes(include_bytes!("../ui/equalizer.js"),js),
+            "playback-controls.js" => bytes(include_bytes!("../ui/playback-controls.js"),js),
             "lyric-extras.js" => bytes(include_bytes!("../ui/lyric-extras.js"), js),
             "lyric-sources.js" => bytes(include_bytes!("../ui/lyric-sources.js"), js),
             "floating-probe.js" if self.test => bytes(include_bytes!("../tests/floating.js"), js),

@@ -49,6 +49,66 @@ fn qrc_tables(out: &Path) {
     fs::write(out.join("qrc_tables.rs"), generated).unwrap();
 }
 
+// Preset values are extracted from the pinned Mac preferences at build time.
+// Each curve starts with a preamp in dB, followed by ten band gains.
+fn equalizer(out: &Path) {
+    let source = "../MeloXDesktop/Core/Settings/Playback/AudioEqualizerPreferences.swift";
+    println!("cargo:rerun-if-changed={source}");
+    let swift = fs::read_to_string(source).unwrap();
+    let mut frequencies = Vec::new();
+    let mut curves = Vec::new();
+    for line in swift
+        .split_once("var centerFrequency: Double")
+        .unwrap()
+        .1
+        .lines()
+        .skip(1)
+        .take_while(|line| line.trim() != "}")
+    {
+        if let Some((_, value)) = line
+            .trim()
+            .strip_prefix("case .")
+            .and_then(|s| s.split_once(": "))
+        {
+            frequencies.push(value.replace('_', "").parse::<f32>().unwrap());
+        }
+    }
+    assert_eq!(frequencies.len(), 10, "Expected ten audio bands");
+    let data = swift.split_once("fileprivate var values:").unwrap().1;
+    let mut lines = data.lines().map(str::trim);
+    while let Some(label) = lines.next() {
+        if label == "case .custom:" {
+            break;
+        }
+        let Some(key) = label
+            .strip_prefix("case .")
+            .and_then(|s| s.strip_suffix(':'))
+        else {
+            continue;
+        };
+        assert!(key.chars().all(|c| c.is_ascii_alphanumeric()));
+        let values = lines.next().unwrap().replace(['(', ')', '[', ']'], "");
+        let values: Vec<i8> = values
+            .split(',')
+            .map(|n| n.trim().parse().unwrap())
+            .collect();
+        assert_eq!(values.len(), 11);
+        assert!(
+            (-12..=6).contains(&values[0]) && values[1..].iter().all(|n| (-12..=12).contains(n))
+        );
+        curves.push(format!("{key}:{values:?}"));
+    }
+    assert_eq!(
+        curves.len(),
+        15,
+        "Desktop equalizer preset bank has changed"
+    );
+    let script = format!(
+        "'use strict';\nconst eqFrequencies={frequencies:?};\nconst eqCurves={{{}}};\n",
+        curves.join(",\n")
+    );
+    fs::write(out.join("curves.js"), script).unwrap();
+}
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let home = PathBuf::from(env::var_os("CARGO_HOME").unwrap_or_else(|| {
@@ -73,6 +133,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=WEBVIEW2_LOADER");
     println!("cargo:rerun-if-changed=build.rs");
     qrc_tables(&out);
+    equalizer(&out);
     // Adapt the Emscripten named-function wrapper without enabling runtime eval.
     let fp = "../MeloXDesktop/Resources/AudioFingerprint/afp.js";
     println!("cargo:rerun-if-changed={fp}");
