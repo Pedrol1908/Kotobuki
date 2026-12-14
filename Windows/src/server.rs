@@ -165,6 +165,9 @@ impl App {
                     "upstream" => "https://github.com/youshen2/MeloX".into(),
                     "releases" => "https://github.com/Pedrol1908/Kotobuki/releases".into(),
                     "source" => "https://github.com/Pedrol1908/Kotobuki".into(),
+                    "terms" => "https://st.music.163.com/official-terms/service".into(),
+                    "privacy" => "https://st.music.163.com/official-terms/privacy".into(),
+                    "children" => "https://st.music.163.com/official-terms/children".into(),
                     "sound" if !self.test => "ms-settings:sound".into(),
                     _ => bail!("未知地址"),
                 };
@@ -196,6 +199,9 @@ impl App {
                 });
                 let Some(d) = d else { return Ok(json!({})) };
                 Ok(json!({"tag":d["tag_name"],"notes":d["body"]}))
+            }
+            "loginTestOnly" if self.test => {
+                Ok(json!(std::env::args().any(|arg| arg == "--login-only")))
             }
             "test" if self.test => {
                 net::save(
@@ -366,7 +372,10 @@ impl App {
             "synced.js" => bytes(include_bytes!("../ui/synced.js"), js),
             "together.js" => bytes(include_bytes!("../ui/together.js"), js),
             "messages.js" => bytes(include_bytes!("../ui/messages.js"), js),
+            "login.js" => bytes(include_bytes!("../ui/login.js"), js),
             "social.js" => bytes(include_bytes!("../ui/social.js"), js),
+            "launch.js" => bytes(include_bytes!("../ui/launch.js"), js),
+            "song.js" => bytes(include_bytes!("../ui/song.js"), js),
             "test.js" if self.test => bytes(include_bytes!("../tests/smoke.js"), js),
             "logo.png" => bytes(
                 include_bytes!(

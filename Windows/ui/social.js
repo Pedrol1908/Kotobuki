@@ -48,14 +48,23 @@ function activateAccount(user) {
   }
   profile = user;
   nav();
-  togetherRoom.restore().catch(() => {});
+  const room = togetherRoom.restore().then(
+    () => true,
+    () => false,
+  );
   // Account verification is complete. Library sync cannot turn it into a failed login.
-  return refreshLibrary().catch(() => {
-    if (profile === user) toast('已登录，音乐库同步失败。可在「收藏歌单」中重试。', 5500);
-  });
+  const library = refreshLibrary().then(
+    () => true,
+    () => {
+      if (profile === user) toast('已登录，音乐库同步失败。可在「收藏歌单」中重试。', 5500);
+      return false;
+    },
+  );
+  return { room, library };
 }
 async function loadAccount() {
   const revision = ++accountRevision;
+  const start = prefs.startHeart === true && heartPlaybackGuard();
   let user;
   try {
     user = await rpc('restoreAccount');
@@ -64,133 +73,17 @@ async function loadAccount() {
     return;
   }
   if (revision !== accountRevision) return;
-  await activateAccount(user);
+  const { room, library } = activateAccount(user);
+  const ready = await library;
   if (profile === user && ['home', 'liked'].includes(route.name)) render(route);
+  if (!start || !ready || !(await room) || !heartSeeds().length) return;
+  const current = () => revision === accountRevision && profile === user && prefs.startHeart && start();
+  if (current())
+    await startHeartMode(current).catch((e) => {
+      if (revision === accountRevision && profile === user) toast('无法自动启动心动模式，' + e.message, 5500);
+    });
 }
-let activeLogin;
-function cancelLogin() {
-  const login = activeLogin;
-  activeLogin = null;
-  if (login?.attempt != null) rpc('cancelLogin', { attempt: login.attempt }).catch(() => {});
-}
-function currentLogin(login) {
-  return activeLogin === login && dialog.open && modalId === login.modal;
-}
-async function runLogin(login) {
-  if (!login || login.busy || !currentLogin(login)) return;
-  login.busy = true;
-  const status = $('#qrText'),
-    qr = $('#qr'),
-    retry = $('[data-a=retryLogin]', dialog);
-  retry.hidden = true;
-  let failures = 0;
-  try {
-    while (currentLogin(login)) {
-      let reply;
-      try {
-        if (login.attempt == null) {
-          login.attempt = await rpc('beginLogin', { web: login.browser });
-          if (!currentLogin(login)) {
-            await rpc('cancelLogin', { attempt: login.attempt }).catch(() => {});
-            return;
-          }
-          if (login.browser) web('login:' + login.attempt);
-        }
-        if (login.confirmed) status.textContent = '已确认，正在验证账号…';
-        reply = await rpc('loginStep', { attempt: login.attempt });
-      } catch (e) {
-        if (!currentLogin(login)) return;
-        if (++failures >= 3) throw e;
-        status.textContent = (login.confirmed ? '已确认，正在重新验证账号' : '正在重新连接网易云') + '…';
-        await login.delay(failures * 1000);
-        continue;
-      }
-      if (!currentLogin(login)) return;
-      failures = 0;
-      if (reply.state === 'reauthorize') {
-        // The backend has discarded the key. A retry must start a fresh attempt.
-        login.ended = true;
-        qr.replaceChildren();
-        const official = $('[data-a=webLogin]', dialog);
-        official.textContent = '打开网易云官方扫码';
-        official.classList.add('primary');
-        qr.append(official);
-        status.textContent = '网易云未完成授权（8821），旧码已停用。请在官方窗口用手机扫码，或刷新二维码。';
-        official.focus();
-        return;
-      }
-      if (reply.state === 'verified') {
-        login.saving = true;
-        status.textContent = '账号已验证，正在保存…';
-        dialog.classList.add('savingLogin');
-        $('#modal').inert = true;
-        let user;
-        try {
-          user = await rpc('commitLogin', { attempt: login.attempt });
-        } finally {
-          dialog.classList.remove('savingLogin');
-          $('#modal').inert = false;
-        }
-        if (!currentLogin(login)) return;
-        activeLogin = null;
-        dialog.close();
-        toast('已登录 ' + user.nickname);
-        const synced = activateAccount(user);
-        refreshSettings();
-        const page = route;
-        await synced;
-        if (profile === user && route === page) render(route);
-        return;
-      }
-      if (reply.state === 'expired' || reply.state === 'closed') {
-        login.ended = true;
-        qr.replaceChildren();
-        status.textContent =
-          reply.state === 'expired' ? '二维码已过期，请刷新' : '官方登录窗口已关闭，可重新打开';
-        return;
-      }
-      if (reply.state === 'confirmed') {
-        login.confirmed = true;
-        qr.innerHTML = '<i class="spinner"></i>';
-        continue;
-      }
-      if (reply.img) qr.innerHTML = imgQR(reply.img);
-      if (reply.state === 'web') {
-        status.textContent = '请在官方窗口扫码。如未显示二维码，请点击右上角「登录」。完成后将自动验证。';
-      } else if (reply.state === 'scanned') {
-        login.scanned = true;
-        status.textContent = '已扫码，请在手机上确认';
-      } else if (reply.state === 'waiting') {
-        status.textContent = login.scanned
-          ? '已扫码，正在等待网易云返回授权结果…'
-          : '使用网易云音乐 App 扫码确认';
-      } else throw Error('无法识别网易云登录状态');
-      await login.delay(1000);
-    }
-  } catch (e) {
-    if (!currentLogin(login)) return;
-    if (!qr.querySelector('img')) qr.replaceChildren();
-    status.textContent = (login.confirmed && !login.saving ? '已确认，账号验证失败。' : '') + e.message;
-    retry.textContent = login.saving ? '重新保存' : login.confirmed ? '重新验证' : '重试';
-    retry.hidden = false;
-  } finally {
-    login.busy = false;
-    login.saving = false;
-  }
-}
-function signInSheet(browser = false, delay = wait) {
-  accountRevision++;
-  const m = modal(
-    '登录网易云音乐',
-    `<div class="welcome"><div id="qr"><i class="spinner"></i></div>
-       <p id="qrText" role="status" aria-live="polite">${browser ? '正在打开官方登录窗口…' : '正在生成二维码…'}</p>
-       <div class="row">${pill('retryLogin', '重试', '', '', 'primary')}${pill('account', browser ? '返回扫码登录' : '刷新二维码')}${pill('webLogin', browser ? '重新打开' : '官方网页登录')}</div>
-       <small>登录会话使用 Windows 当前用户密钥加密保存在本机。</small></div>`,
-  );
-  dialog.classList.add('loginSheet');
-  activeLogin = { modal: m, browser, delay };
-  return runLogin(activeLogin);
-}
+
 async function account() {
   if (profile) {
     const link = (title, target) =>
@@ -207,7 +100,6 @@ async function account() {
   }
   return signInSheet();
 }
-const imgQR = (s) => `<img class="qr" alt="网易云登录二维码" src="${esc(s)}">`;
 views.profile = async ({ id }) => {
   let d = await api('v1/user/detail/' + id, {}, 'w').catch(() =>
       api('w/v1/user/detail/' + id, { all: 'true', userId: +id }, 'e'),
@@ -290,8 +182,6 @@ Object.assign(actions, {
     dialog.close();
     return go(routeName);
   },
-  webLogin: () => signInSheet(true),
-  retryLogin: () => (activeLogin?.ended ? signInSheet(activeLogin.browser) : runLogin(activeLogin)),
   like,
   subscribe,
   logout: async () => {
@@ -996,7 +886,18 @@ function refreshSettings() {
 actions.closeSettings = () => preferences.close();
 actions.restoreDefaults = async () => {
   if (!confirm('恢复播放、歌词和外观偏好？音乐库、账户、历史和下载将保留。')) return;
-  const { intro, source, hidden, home, sync, autoUpdate } = prefs;
+  const {
+    intro,
+    source,
+    hidden,
+    home,
+    sync,
+    autoUpdate,
+    clipboardOnLaunch,
+    searchSuggestions,
+    showPlayCount,
+    trackArtwork,
+  } = prefs;
   prefs = {
     ...structuredClone(defaults),
     intro,
@@ -1005,6 +906,10 @@ actions.restoreDefaults = async () => {
     home,
     sync,
     autoUpdate,
+    clipboardOnLaunch,
+    searchSuggestions,
+    showPlayCount,
+    trackArtwork,
     lyricCatalog: prefs.lyricCatalog,
     lyricSelected: prefs.lyricSelected,
   };
@@ -1025,18 +930,51 @@ preferences.addEventListener('close', () => {
   settingsToken++;
   if (preferences.contains($('#toast'))) document.body.append($('#toast'));
   preferences.replaceChildren();
-  if (route.name === 'home' || route.name === 'search') render(route);
+  if (['home', 'search', 'newAlbums', 'newSongs'].includes(route.name)) render(route);
 });
+function recognitionHint() {
+  return prefs.recognitionSource === 'system'
+    ? '识别这台电脑正在播放的音乐，包括耳机中的声音。共享时请勾选系统音频。'
+    : '通过麦克风识别身边或外放的音乐。';
+}
 async function settingsContent(tab) {
   let body = '';
   if (tab === 'general')
     body =
-      selectSetting('theme', '外观', { system: '跟随系统', light: '浅色', dark: '深色' }) +
-      selectSetting('source', '搜索音源', sources) +
-      selectSetting('quality', '播放音质', levels) +
-      selectSetting('recognitionSeconds', '听歌识曲默认时长', recognitionOptions) +
-      `<div class="setting">网易云音乐${pill('account', profile?.nickname || '登录')}${profile ? pill('logout', '退出登录') : ''}</div>` +
-      `<div class="setting">使用引导${pill('onboarding', '重新显示使用引导', '0')}</div>`;
+      '<div class="setting">使用引导' +
+      pill('onboarding', '重新显示使用引导', '0') +
+      '</div>' +
+      '<h3>外观</h3>' +
+      toggleSetting('trackArtwork', '在歌单和专辑中显示歌曲封面') +
+      segment('theme', '外观', { system: '跟随系统', light: '浅色', dark: '深色' }) +
+      toggleSetting('showPlayCount', '显示歌单播放量') +
+      '<h3>内容</h3>' +
+      selectSetting('area', '新碟地区', areas) +
+      '<h3>听歌识曲</h3>' +
+      selectSetting(
+        'recognitionSource',
+        '音频来源',
+        navigator.mediaDevices?.getDisplayMedia ? { mic: '麦克风', system: '本机内录' } : { mic: '麦克风' },
+      ) +
+      '<small id="recognitionHint">' +
+      recognitionHint() +
+      '</small>' +
+      selectSetting('recognitionSeconds', '识别时长', recognitionOptions) +
+      '<h3>账户</h3><div class="setting generalAccount">' +
+      img(cover(profile), 84, 'circle') +
+      '<div><b>' +
+      esc(profile?.nickname || '未登录') +
+      '</b><small>' +
+      (profile ? '收藏、歌单、云盘和记录已启用' : '登录后同步完整资料库') +
+      '</small></div>' +
+      pill('account', profile ? '账户详情' : '登录') +
+      '</div>' +
+      '<h3>启动</h3>' +
+      toggleSetting('autoUpdate', '启动时自动检查更新') +
+      toggleSetting('clipboardOnLaunch', '启动时识别剪贴板中的网易云链接') +
+      '<small>开启后每次启动只读取一次，打开歌曲或查看一起听邀请前会先询问。</small>' +
+      toggleSetting('searchSuggestions', '搜索联想') +
+      toggleSetting('startHeart', '启动时自动从心动模式播放');
   if (tab === 'files')
     body =
       selectSetting('download', '下载音质', levels) +
@@ -1065,7 +1003,6 @@ async function settingsContent(tab) {
   if (tab === 'advanced')
     body =
       toggleSetting('sync', '向网易云同步播放记录和听歌时长') +
-      toggleSetting('autoUpdate', '启动时检查更新') +
       `<div class="setting">Kotobuki ${esc(version)}${pill('update', '检查更新')}${pill('settingTab', '关于', 'about')}</div>`;
   if (tab === 'play') {
     body =
@@ -1194,6 +1131,10 @@ function settingsChange(e) {
     const previous = prefs[pref];
     prefs[pref] =
       el.type === 'checkbox' ? el.checked : typeof defaults[pref] === 'number' ? +el.value : el.value;
+    if (pref === 'recognitionSource' && $('#recognitionHint'))
+      $('#recognitionHint').textContent = recognitionHint();
+    if (pref === 'startHeart' && !prefs.startHeart) heartRequest++;
+    if (pref === 'searchSuggestions' || pref === 'source') cancelSuggestions();
     const lyricBox = el.closest('.lyricOptions');
     if (lyricBox && el.type === 'checkbox') {
       for (const section of $$('[data-show-when]', lyricBox))
@@ -1326,6 +1267,8 @@ function newerWindowsVersion(tag, installed) {
 }
 async function checkUpdate(manual) {
   const d = await rpc('updates');
+  if (!manual && newerWindowsVersion(d.tag, version)) await waitForFreeSheet();
+  if (!manual && !prefs.autoUpdate) return;
   if (newerWindowsVersion(d.tag, version))
     modal('发现新版本 ' + d.tag, `<p>${esc(d.notes)}</p>` + pill('open', '查看版本', 'releases'));
   else if (manual) toast(d.tag ? '已是最新版本' : '暂时没有可用的 Windows 版本');

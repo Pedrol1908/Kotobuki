@@ -109,6 +109,26 @@ fn equalizer(out: &Path) {
     );
     fs::write(out.join("curves.js"), script).unwrap();
 }
+// Use the exact SMS dialog bootstrap from the desktop/iOS login view.
+// Only its four status messages are routed to the private WebView2 host.
+fn login_script(out: &Path) {
+    let path = "../MeloXShared/Account/NeteaseWebSignIn.swift";
+    println!("cargo:rerun-if-changed={path}");
+    let source = fs::read_to_string(path).unwrap();
+    let script = source
+        .split_once("private static let smsScript = \"\"\"")
+        .and_then(|(_, tail)| tail.split_once("\"\"\""))
+        .expect("Missing upstream SMS integration")
+        .0;
+    let bridge = "window.webkit.messageHandlers.neteaseSignIn.postMessage(state)";
+    assert_eq!(script.matches(bridge).count(), 1);
+    assert!(script.contains("location.origin !== 'https://music.163.com'"));
+    fs::write(
+        out.join("netease-sms.js"),
+        script.replace(bridge, "window.chrome.webview.postMessage(state)"),
+    )
+    .unwrap();
+}
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let home = PathBuf::from(env::var_os("CARGO_HOME").unwrap_or_else(|| {
@@ -134,6 +154,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     qrc_tables(&out);
     equalizer(&out);
+    login_script(&out);
     // Adapt the Emscripten named-function wrapper without enabling runtime eval.
     let fp = "../MeloXDesktop/Resources/AudioFingerprint/afp.js";
     println!("cargo:rerun-if-changed={fp}");

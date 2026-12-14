@@ -1,5 +1,6 @@
 mod corners;
 mod floating;
+mod signin;
 use crate::net::{self, Net};
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -24,8 +25,7 @@ use windows::{
     },
 };
 
-// Each window has its own GUI thread. Login keeps the native title bar.
-thread_local! {static CUSTOM_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }}
+// Each top-level window has its own GUI thread.
 thread_local! {static MINI_ACTIVE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)}}
 thread_local! {static CONTROLLER:RefCell<Option<ICoreWebView2Controller>>=const{RefCell::new(None)}}
 thread_local! {static CLOSING:std::cell::Cell<u8>=const{std::cell::Cell::new(0)}}
@@ -163,7 +163,7 @@ mod tests {
     }
 }
 unsafe fn resize(hwnd: HWND) {
-    if CUSTOM_FRAME.get() && !floating::active() {
+    if !floating::active() {
         corners::update(hwnd, MINI_ACTIVE.get());
     }
     CONTROLLER.with(|cell| {
@@ -182,9 +182,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         }
     }
     match msg {
-        WM_GETMINMAXINFO
-            if CUSTOM_FRAME.get() && !MINI_ACTIVE.get() && MINI.with_borrow(Option::is_none) =>
-        {
+        WM_GETMINMAXINFO if !MINI_ACTIVE.get() && MINI.with_borrow(Option::is_none) => {
             // Keep manual resizes usable on desktops smaller than the Mac baseline.
             let dpi = GetDpiForWindow(hwnd) as f64 / 96.;
             let limits = &mut *(l.0 as *mut MINMAXINFO);
@@ -199,7 +197,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             };
             LRESULT(0)
         }
-        WM_NCCALCSIZE if CUSTOM_FRAME.get() => {
+        WM_NCCALCSIZE => {
             if IsZoomed(hwnd).as_bool() && l.0 != 0 {
                 let mut info = MONITORINFO {
                     cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -268,7 +266,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 }
 type MakeEnvironment =
     unsafe extern "system" fn(PCWSTR, PCWSTR, *mut c_void, *mut c_void) -> HRESULT;
-unsafe fn environment(dir: &Path) -> Result<ICoreWebView2Environment> {
+unsafe fn environment(dir: &Path, player: bool) -> Result<ICoreWebView2Environment> {
     // GNU normally expects a DLL beside the app. Use only the packaged Microsoft loader.
     let dll = dir.join("WebView2Loader-0.38.2.dll");
     let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/loader.dll"));
@@ -284,14 +282,28 @@ unsafe fn environment(dir: &Path) -> Result<ICoreWebView2Environment> {
         GetProcAddress(module, s!("CreateCoreWebView2EnvironmentWithOptions"))
             .context("加载 WebView2 失败")?,
     );
-    let data = HSTRING::from(dir.join("WebView").as_os_str());
+    // A suspended AudioContext doesn't necessarily emit PermissionRequested.
+    // Only the loopback UI and lyrics share this environment. NetEase runs
+    // in a separate browser process with the default media policy.
+    let data = HSTRING::from(
+        dir.join(if player {
+            "PlayerWebView"
+        } else {
+            "LoginWebView"
+        })
+        .as_os_str(),
+    );
+    let options: ICoreWebView2EnvironmentOptions = CoreWebView2EnvironmentOptions::default().into();
+    if player {
+        options.SetAdditionalBrowserArguments(w!("--autoplay-policy=no-user-gesture-required"))?;
+    }
     let (tx, rx) = mpsc::channel();
     CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
         Box::new(move |handler| {
             make(
                 PCWSTR::null(),
                 PCWSTR(data.as_ptr()),
-                std::ptr::null_mut(),
+                options.as_raw(),
                 handler.as_raw(),
             )
             .ok()
@@ -424,7 +436,6 @@ pub fn open(target: &str) -> Result<()> {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Main,
-    Login(u32),
     Lyrics,
     TestLyrics,
     Test,
@@ -455,7 +466,6 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             ..Default::default()
         };
         RegisterClassW(&wc);
-        CUSTOM_FRAME.set(!matches!(kind, Kind::Login(_)));
         let lyric = matches!(kind, Kind::Lyrics | Kind::TestLyrics);
         let _panel = if lyric {
             let Some(panel) = floating::Panel::acquire() else {
@@ -467,13 +477,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
         };
         let scale = GetDpiForSystem() as f32 / 96.;
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let (width, height) = if lyric {
-            (420., 96.)
-        } else if matches!(kind, Kind::Login(_)) {
-            (960., 700.)
-        } else {
-            (1272., 600.)
-        };
+        let (width, height) = if lyric { (420., 96.) } else { (1272., 600.) };
         let (width, height) = ((width * scale) as i32, (height * scale) as i32);
         let (width, height) = if kind == Kind::Test {
             ((980. * scale).round() as i32, (592. * scale).round() as i32)
@@ -488,7 +492,6 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             },
             class,
             match kind {
-                Kind::Login(_) => w!("网易云音乐 · 官方登录"),
                 Kind::Lyrics | Kind::TestLyrics => w!("Kotobuki · 悬浮歌词"),
                 _ => w!("Kotobuki  ·  MeloX"),
             },
@@ -506,23 +509,9 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             Some(instance),
             None,
         )?;
-        let env = environment(&dir)?;
-        let login_id = match kind {
-            Kind::Login(id) => Some(id),
-            _ => None,
-        };
-        if kind == Kind::Test {
-            let probe = controller(env.clone(), hwnd, Some(0))?;
-            let profile = probe
-                .CoreWebView2()?
-                .cast::<ICoreWebView2_13>()?
-                .Profile()?;
-            let mut private = windows_core::BOOL::default();
-            profile.IsInPrivateModeEnabled(&mut private)?;
-            probe.Close()?;
-            ensure!(private.as_bool(), "官方登录窗口未启用隐私模式");
-        }
-        let ctrl = controller(env, hwnd, login_id)?;
+        let env = environment(&dir, true)?;
+        let ctrl = controller(env.clone(), hwnd, None)?;
+        let (pane_tx, pane_rx) = mpsc::channel();
         if lyric {
             floating::setup(hwnd, &ctrl, &dir, kind == Kind::TestLyrics)?;
         }
@@ -534,26 +523,17 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
         if lyric {
             settings.SetIsZoomControlEnabled(false)?;
         }
-        if CUSTOM_FRAME.get() {
-            if let Ok(extended) = settings.cast::<ICoreWebView2Settings9>() {
-                let _ = extended.SetIsNonClientRegionSupportEnabled(true);
-            }
+        if let Ok(extended) = settings.cast::<ICoreWebView2Settings9>() {
+            let _ = extended.SetIsNonClientRegionSupportEnabled(true);
         }
         settings.SetAreDevToolsEnabled(false)?;
         settings.SetAreDefaultContextMenusEnabled(false)?;
         let mut token = 0;
-        let mut login = None;
         if kind == Kind::Main {
             CLOSING.set(1);
         }
-        if let Kind::Login(attempt) = kind {
-            ensure!(net.web_waiting(attempt), "登录已取消");
-            settings.SetIsWebMessageEnabled(false)?;
-            let manager = view.cast::<ICoreWebView2_2>()?.CookieManager()?;
-            login = Some((attempt, manager));
-            view.Navigate(w!("https://music.163.com/#/login"))?;
-            SetTimer(Some(hwnd), 3, 1100, None);
-        } else {
+
+        {
             let base = url.clone();
             view.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, arg| {
@@ -701,15 +681,15 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                             )?;
                         }
                         "home" | "player" | "results" | "library" | "queue" | "playlist"
-                        | "floating" | "floating-controls" | "lyric-options" | "artists-local"
-                        | "equalizer" | "queue-history" | "local-table" | "smart-list"
-                        | "playback" | "sleep-timer" | "flowing-light" | "melisma" | "duet"
-                        | "inspector" | "account" | "narrow" | "wide" | "miniature"
-                        | "playing-home" | "onboarding" | "settings" | "light" | "large-player"
-                        | "beatnet" | "podcasts" | "episode" | "discovery" | "mini-art"
-                        | "mini-queue" | "mini-lyrics" | "pv-blue" | "pv-pixel" | "pv-crayon"
-                        | "eva" | "excerpt" | "downloads" | "messages" | "contacts"
-                        | "together" | "room" | "eva-latin" | "skyline"
+                        | "login-terms" | "floating" | "floating-controls" | "lyric-options"
+                        | "artists-local" | "equalizer" | "queue-history" | "local-table"
+                        | "smart-list" | "playback" | "sleep-timer" | "flowing-light"
+                        | "melisma" | "duet" | "inspector" | "account" | "narrow" | "wide"
+                        | "miniature" | "playing-home" | "onboarding" | "settings" | "light"
+                        | "large-player" | "beatnet" | "podcasts" | "episode" | "discovery"
+                        | "mini-art" | "mini-queue" | "mini-lyrics" | "pv-blue" | "pv-pixel"
+                        | "pv-crayon" | "eva" | "excerpt" | "downloads" | "messages"
+                        | "contacts" | "together" | "room" | "eva-latin" | "skyline"
                             if matches!(kind, Kind::Test | Kind::TestLyrics) =>
                         {
                             if let Some(sender) = sender {
@@ -756,19 +736,14 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                                 sender.PostWebMessageAsString(&HSTRING::from(status))?;
                             }
                         }
-                        text if text.starts_with("login:") && kind == Kind::Main => {
-                            let Ok(id) = text[6..].parse::<u32>() else {
-                                return Ok(());
-                            };
-                            if !net2.web_waiting(id) {
-                                return Ok(());
+                        text if text.starts_with("signin:")
+                            && matches!(kind, Kind::Main | Kind::Test) =>
+                        {
+                            if let Some(request) = signin::request(&text[7..]) {
+                                let _ = pane_tx.send(request);
+                                let _ =
+                                    PostMessageW(Some(hwnd), signin::UPDATE, WPARAM(0), LPARAM(0));
                             }
-                            let n = net2.clone();
-                            let path = folder.clone();
-                            std::thread::spawn(move || {
-                                let _ = run(path, String::new(), n.clone(), Kind::Login(id));
-                                n.web_result(id, None);
-                            });
                         }
                         "lyrics" | "lyrics-restore"
                             if kind == Kind::Main || (kind == Kind::Test && cmd == "lyrics") =>
@@ -934,7 +909,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             };
             view.Navigate(&HSTRING::from(format!("{url}{suffix}")))?;
         }
-        if matches!(kind, Kind::Main | Kind::Login(_)) {
+        if kind == Kind::Main {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }
         let start = Instant::now();
@@ -942,49 +917,42 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             SetTimer(Some(hwnd), 4, 1000, None);
         }
         let mut msg = MSG::default();
-        let (tx, rx) = mpsc::channel();
+        let mut pane = None;
+        let mut private_env = None;
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            if msg.message == WM_TIMER && msg.hwnd == hwnd {
-                if let Some((id, manager)) = &login {
-                    if let Ok(jar) = rx.try_recv() {
-                        net.web_result(*id, Some(jar));
+            if msg.hwnd == hwnd {
+                if msg.message == signin::UPDATE {
+                    for request in pane_rx.try_iter() {
+                        if private_env.is_none() && net.web_waiting(request.id) {
+                            private_env = environment(&dir, false).ok();
+                        }
+                        if let Some(auth) = &private_env {
+                            signin::update(
+                                &mut pane,
+                                hwnd,
+                                auth,
+                                &net,
+                                request,
+                                kind == Kind::Test,
+                            );
+                        } else {
+                            net.web_status(request.id, Some("无法打开网易云登录窗口，请重试。"));
+                        }
                     }
-                    if !net.web_waiting(*id) {
-                        let _ = DestroyWindow(hwnd);
-                        continue;
-                    }
-                    let sender = tx.clone();
-                    manager.GetCookies(
-                        w!("https://music.163.com/api/w/nuser/account/get"),
-                        &GetCookiesCompletedHandler::create(Box::new(move |hr, cookies| {
-                            hr?;
-                            if let Some(list) = cookies {
-                                let mut n = 0;
-                                list.Count(&mut n)?;
-                                let mut jar = std::collections::BTreeMap::new();
-                                for i in 0..n {
-                                    let c = list.GetValueAtIndex(i)?;
-                                    let mut ptr = PWSTR::null();
-                                    c.Name(&mut ptr)?;
-                                    let key = take_pwstr(ptr);
-                                    c.Value(&mut ptr)?;
-                                    jar.insert(key, take_pwstr(ptr));
-                                }
-                                if jar.contains_key("MUSIC_U") {
-                                    let _ = sender.send(jar);
-                                }
-                            }
-                            Ok(())
-                        })),
-                    )?;
                 }
-                if kind == Kind::Test && start.elapsed() > Duration::from_secs(225) {
-                    let _ = DestroyWindow(hwnd);
+                if msg.message == WM_TIMER {
+                    if msg.wParam.0 == signin::TIMER {
+                        signin::tick(&mut pane, hwnd, &net);
+                    }
+                    if kind == Kind::Test && start.elapsed() > Duration::from_secs(225) {
+                        let _ = DestroyWindow(hwnd);
+                    }
                 }
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        drop(pane);
         SetThreadExecutionState(ES_CONTINUOUS);
         CONTROLLER.with(|c| *c.borrow_mut() = None);
         ctrl.Close()?;

@@ -110,7 +110,8 @@ fn start(test: bool) -> Result<()> {
 fn main() {
     let test = env::args().any(|a| a == "--self-test");
     if test {
-        let mut flags = String::from("--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding");
+        let mut flags =
+            String::from("--disable-background-timer-throttling --disable-renderer-backgrounding");
         if env::args().any(|a| a == "--reduce-motion") {
             flags.push_str(" --force-prefers-reduced-motion");
         }

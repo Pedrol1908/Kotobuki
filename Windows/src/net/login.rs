@@ -17,6 +17,8 @@ enum Stage {
     New,
     Scanning { key: String, cookies: CookieStore },
     Web,
+    WebReady,
+    WebError(&'static str),
     Confirmed(Jar),
     Verified(Jar, V),
     Busy,
@@ -244,14 +246,24 @@ impl Net {
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|a| a.id == id && matches!(a.stage, Stage::Web))
+            .is_some_and(|a| a.id == id && matches!(a.stage, Stage::Web | Stage::WebReady))
+    }
+
+    pub fn web_status(&self, id: u32, error: Option<&'static str>) {
+        let mut slot = self.pending.lock().unwrap();
+        if let Some(a) = slot
+            .as_mut()
+            .filter(|a| a.id == id && matches!(a.stage, Stage::Web | Stage::WebReady))
+        {
+            a.stage = error.map_or(Stage::WebReady, Stage::WebError);
+        }
     }
 
     pub fn web_result(&self, id: u32, jar: Option<Jar>) {
         let mut slot = self.pending.lock().unwrap();
         if let Some(attempt) = slot
             .as_mut()
-            .filter(|a| a.id == id && matches!(a.stage, Stage::Web))
+            .filter(|a| a.id == id && matches!(a.stage, Stage::Web | Stage::WebReady))
         {
             attempt.stage = match jar {
                 Some(jar) if has_session(&jar) => Stage::Confirmed(jar),
@@ -288,6 +300,10 @@ impl Net {
             match attempt.stage {
                 Stage::Busy => bail!("正在处理上一次登录请求"),
                 Stage::Web => return Ok(json!({"state":"web"})),
+                Stage::WebReady => return Ok(json!({"state":"web","ready":true})),
+                Stage::WebError(message) => {
+                    return Ok(json!({"state":"unavailable","message":message}))
+                }
                 Stage::Closed => return Ok(json!({"state":"closed"})),
                 Stage::Verified(..) => return Ok(json!({"state":"verified"})),
                 _ => std::mem::replace(&mut attempt.stage, Stage::Busy),

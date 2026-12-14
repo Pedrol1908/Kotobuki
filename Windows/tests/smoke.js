@@ -56,8 +56,8 @@
     }
   }
   const save = () => rpc('test', { report });
-  const until = async (fn) => {
-    for (let n = 0; n < 120; n++) {
+  const until = async (fn, attempts = 120) => {
+    for (let n = 0; n < attempts; n++) {
       if (fn()) return;
       await wait(75);
     }
@@ -124,7 +124,7 @@
           return { state: step };
         };
         steps = ['waiting', 'scanned', 'waiting', 'confirmed', 'error', 'verified'];
-        const done = signInSheet(false, tick);
+        const done = signInSheet('qr', tick);
         await until(() => !!rejectSync);
         assert(
           statuses[1].includes('手机') &&
@@ -144,7 +144,7 @@
         );
         profile = null;
         steps = ['scanned', 'confirmed', 'error', 'error', 'error'];
-        await signInSheet(false, tick);
+        await signInSheet('qr', tick);
         assert(
           dialog.open &&
             $('#qrText').textContent.includes('账号验证失败') &&
@@ -169,9 +169,9 @@
         );
         profile = null;
         steps = ['delay', 'expired'];
-        const late = signInSheet(false, tick);
+        const late = signInSheet('qr', tick);
         await until(() => !!stop);
-        await signInSheet(false, tick);
+        await signInSheet('qr', tick);
         stop({ state: 'verified' });
         await late;
         assert(
@@ -180,7 +180,7 @@
         );
         stop = null;
         steps = ['delay'];
-        const closed = signInSheet(false, tick);
+        const closed = signInSheet('qr', tick);
         await until(() => !!stop);
         dialog.close();
         stop({ state: 'verified' });
@@ -188,7 +188,7 @@
         await until(() => cancelled.includes(5));
         assert(commits === 2 && !profile, '关闭扫码窗口取消尚未完成的授权');
         steps = ['qr', 'scanned', 'reauthorize', 'verified'];
-        await signInSheet(false, tick);
+        await signInSheet('qr', tick);
         const official = $('#qr [data-a=webLogin]');
         assert(
           steps.length === 1 &&
@@ -208,7 +208,7 @@
           '从 8821 转入官方登录，关闭官方窗口不保存账号',
         );
         steps = ['reauthorize'];
-        await signInSheet(false, tick);
+        await signInSheet('qr', tick);
         steps = ['expired'];
         $('[data-a=account]', dialog).click();
         await until(() => $('#qrText')?.textContent.includes('过期'));
@@ -217,7 +217,7 @@
           '取码时返回 8821 也可重新创建独立扫码请求',
         );
         steps = ['reauthorize'];
-        await signInSheet(false, tick);
+        await signInSheet('qr', tick);
         steps = ['web', 'verified'];
         $('#qr [data-a=webLogin]').click();
         await until(() => profile === user && !dialog.open);
@@ -228,6 +228,16 @@
         profile = null;
         await loadAccount();
         assert(profile === user && $('#me b').textContent === user.nickname, '启动时恢复已验证账号');
+        profile = null;
+        steps = ['error', 'error', 'error'];
+        await signInSheet('web', tick);
+        const stale = activeLogin.attempt;
+        steps = ['closed'];
+        await actions.retryLogin();
+        assert(
+          activeLogin.attempt !== stale && cancelled.includes(stale) && !profile,
+          '官网连接断开后重试新建隔离窗口并注销旧请求',
+        );
       } finally {
         cancelLogin();
         if (dialog.open) dialog.close();
@@ -239,6 +249,419 @@
         nav();
       }
     });
+    await group('登录方式与隐私窗口', async () => {
+      try {
+        await resize('tall', 980, 678);
+        const qr = signInSheet();
+        await until(() => $('#qr .qr')?.naturalWidth > 0);
+        // Measure after pop-in completes, even when the compositor starts late.
+        await Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished));
+        const bounds = rect('.loginSheet');
+        const title = rect('.loginSheet .modalHead h2');
+        layout.login = {
+          width: bounds.width,
+          height: bounds.height,
+          qrWidth: rect('.loginSheet img.qr').width,
+          backingWidth: rect('#qr').width,
+          titleOffset: title.left + title.width / 2 - bounds.left - bounds.width / 2,
+        };
+        assert(
+          near(layout.login.titleOffset, 0) && title.left > rect('.loginSheet [data-a=dismiss]').right,
+          '登录标题居中且不覆盖取消按钮',
+        );
+        assert(
+          near(bounds.width, 680) &&
+            near(bounds.height, 620) &&
+            near(layout.login.qrWidth, 224) &&
+            near(layout.login.backingWidth, 256),
+          '登录面板与扫码图沿用 Mac 尺寸',
+        );
+        assert(
+          $$('.loginPicker [role=tab]').length === 2 &&
+            $('.loginPicker [aria-selected=true]').dataset.v === 'qr' &&
+            hit('.loginFooter button'),
+          '默认扫码登录和底部网页登录入口',
+        );
+        $('.loginPicker [data-v=sms]').click();
+        await qr;
+        assert(
+          activeLogin.method === 'sms' &&
+            !activeLogin.consent &&
+            activeLogin.attempt == null &&
+            !$('#officialPane') &&
+            !$('#qr img'),
+          '切换短信先销毁二维码，确认条款前无登录控件',
+        );
+        assert(
+          $$('.smsTerms [data-a=open]')
+            .map((b) => b.dataset.v)
+            .join(',') === 'terms,privacy,children' && hit('.smsTerms [data-a=acceptSms]'),
+          '短信条款的三份官方政策和同意按钮',
+        );
+        await shot('login-terms');
+        $('.smsTerms [data-a=acceptSms]').click();
+        await until(() => activeLogin?.ready || activeLogin?.ended);
+        assert(
+          activeLogin.ready && activeLogin.consent && activeLogin.method === 'sms' && !profile,
+          activeLogin.ready
+            ? '隐私 WebView 运行上游短信脚本与模拟控件，不向外发送短信'
+            : '短信登录控件启动失败 ' + $('#qrText').textContent,
+        );
+        const old = activeLogin.attempt;
+        $('.loginFooter button').click();
+        assert(
+          !$('.loginPicker') && $('.loginFooter button').textContent === '返回其他登录方式',
+          '网页登录隐藏方式选择并提供返回',
+        );
+        // The native pane allows 35 seconds for the official site.
+        await until(() => activeLogin?.ready || activeLogin?.ended, 500);
+        assert(
+          activeLogin.ready && activeLogin.method === 'web' && activeLogin.attempt !== old,
+          '独立隐私 WebView 打开网易云官方登录页',
+        );
+        await resize('narrow', 620, 710);
+        const panel = rect('#officialPane');
+        assert(
+          panel.top >= rect('.loginSheet .modalHead').bottom - 1 &&
+            panel.bottom <= rect('.loginFooter').top + 1 &&
+            panel.width < bounds.width &&
+            hit('.loginFooter button'),
+          '窄窗口保留官方页面上下控件',
+        );
+        $('.loginFooter button').click();
+        await until(() => activeLogin?.ready || activeLogin?.ended);
+        assert(
+          activeLogin.ready && activeLogin.method === 'sms' && activeLogin.consent && !$('.smsTerms'),
+          '返回原方式只在本次登录保留同意状态',
+        );
+        $('.loginSheet [data-a=dismiss]').click();
+        await until(() => !activeLogin);
+        await signInSheet('sms');
+        assert(
+          !activeLogin.consent && !!$('.smsTerms') && !$('#officialPane') && !profile,
+          '关闭后重开需再次确认条款且没有写入账号',
+        );
+      } finally {
+        cancelLogin();
+        if (dialog.open) dialog.close();
+        await resize('ref', 980, 592);
+      }
+    });
+    await group('启动播放与通用偏好', async () => {
+      const old = {
+        rpc,
+        api,
+        render,
+        play,
+        profile,
+        liked,
+        accountLists,
+        prefs,
+        queue,
+        originalQueue,
+        current,
+        heartModeEnabled,
+        resumeAt,
+        loadedId,
+        restore: togetherRoom.restore,
+      };
+      let counter = 0,
+        starts = 0,
+        simulatedIds = [-3, 0, 71],
+        release;
+      const member = { userId: 22, nickname: '测试用户' };
+      try {
+        prefs = { ...prefs, startHeart: false };
+        liked = new Set();
+        profile = null;
+        render = async () => {};
+        rpc = async (op, arg) => (op === 'restoreAccount' ? member : old.rpc(op, arg));
+        togetherRoom.restore = async () => {};
+        play = async () => {
+          starts++;
+        };
+        api = async (path) => {
+          if (path === 'user/playlist') return { playlist: [{ id: 65 }] };
+          if (path === 'v6/playlist/detail')
+            return {
+              playlist: { trackIds: simulatedIds.map((id) => ({ id })), trackCount: simulatedIds.length },
+            };
+          if (path === 'playmode/intelligence/list') {
+            counter++;
+            return { data: [{ id: 73 }, { id: 72 }] };
+          }
+          if (path === 'v3/song/detail')
+            return {
+              songs: [
+                { id: 72, name: '二' },
+                { id: 73, name: '三' },
+              ],
+            };
+          throw Error('意外的启动请求');
+        };
+        await loadAccount();
+        assert(
+          !counter &&
+            !starts &&
+            !defaults.startHeart &&
+            !defaults.clipboardOnLaunch &&
+            defaults.searchSuggestions &&
+            defaults.autoUpdate,
+          '启动心动与剪贴板默认关闭，搜索联想和更新默认开启',
+        );
+        prefs.startHeart = true;
+        prefs.shuffle = true;
+        togetherRoom.restore = () => new Promise((resolve) => (release = resolve));
+        const pending = loadAccount();
+        await until(() => release && heartSeeds().join() === '71');
+        assert(!counter, '等待一起听恢复完成，过滤无效收藏编号');
+        release();
+        await pending;
+        assert(
+          starts === 1 &&
+            counter === 1 &&
+            !prefs.shuffle &&
+            heartModeEnabled &&
+            current === 0 &&
+            queue.map((t) => t.id).join() === '73,72' &&
+            queue.every((t) => t.source === 65),
+          '只在启动恢复时按推荐顺序播放并保留收藏来源',
+        );
+        const snapshot = { queue: queue.slice(), current, heartModeEnabled };
+        await playSet([{ id: 33, name: '手动选择' }]);
+        assert(!heartModeEnabled, '切换普通播放队列退出心动模式');
+        restoreQueue(snapshot);
+        assert(heartModeEnabled && nowTrack().id === 73, '重建队列恢复心动状态与当前歌曲');
+        clearQueue();
+        assert(!heartModeEnabled, '清空队列退出心动模式');
+        togetherRoom.restore = async () => {
+          throw Error('模拟房间服务不可用');
+        };
+        await loadAccount();
+        assert(counter === 1 && !queue.length, '一起听状态未知时保留原播放选择');
+        togetherRoom.restore = async () => {};
+        simulatedIds = [];
+        await loadAccount();
+        assert(counter === 1 && !queue.length, '没有收藏时不请求心动推荐');
+        simulatedIds = [71];
+        const fixture = api;
+        api = async (path, ...args) =>
+          path === 'playmode/intelligence/list'
+            ? new Promise((resolve) => (release = () => resolve({ data: [{ id: 73 }] })))
+            : fixture(path, ...args);
+        for (const cause of ['切歌', '换账号', '关闭选项']) {
+          release = null;
+          const load = loadAccount();
+          await until(() => release);
+          if (cause === '切歌') await playSet([{ id: 39, name: '现在播放' }]);
+          if (cause === '换账号') accountRevision++;
+          if (cause === '关闭选项') prefs.startHeart = false;
+          release();
+          await load;
+          assert(nowTrack()?.id === 39 && !heartModeEnabled, '推荐请求期间' + cause + '不会被迟到的队列覆盖');
+        }
+        api = async (path, ...args) => {
+          if (path === 'playmode/intelligence/list') throw Error('模拟推荐失败');
+          return fixture(path, ...args);
+        };
+        prefs.startHeart = true;
+        await loadAccount();
+        assert(
+          nowTrack().id === 39 && $('#toast').textContent.includes('无法自动启动'),
+          '推荐失败保留队列并提示',
+        );
+        await openSettings('general');
+        await Promise.allSettled(preferences.getAnimations().map((animation) => animation.finished));
+        const options = $$('input[data-pref]', preferences).map((el) => el.dataset.pref);
+        layout.general = {
+          options,
+          avatar: rect('.generalAccount img').width,
+          themes: $$('.setting [data-choice=theme] button', preferences).length,
+        };
+        assert(
+          options.slice(-4).join() === 'autoUpdate,clipboardOnLaunch,searchSuggestions,startHeart' &&
+            options.includes('trackArtwork') &&
+            options.includes('showPlayCount') &&
+            near(rect('.generalAccount img').width, 42) &&
+            $$('.setting [data-choice=theme] button', preferences).length === 3,
+          '通用设置包含桌面版四个启动开关、外观分段和 42 像素账户图',
+        );
+        const search = $('[data-pref=searchSuggestions]', preferences);
+        search.click();
+        let queries = 0;
+        api = async () => {
+          queries++;
+          return {};
+        };
+        $('#query').value = '测试输入';
+        $('#query').oninput();
+        await wait(320);
+        assert(
+          !prefs.searchSuggestions && !queries && $('#suggest').hidden,
+          '关闭联想后输入内容不发往搜索服务',
+        );
+      } finally {
+        $('#query').value = '';
+        if (preferences.open) {
+          preferences.close();
+          await wait(60);
+        }
+        ({
+          rpc,
+          api,
+          render,
+          play,
+          profile,
+          liked,
+          accountLists,
+          prefs,
+          queue,
+          originalQueue,
+          current,
+          heartModeEnabled,
+          resumeAt,
+          loadedId,
+        } = old);
+        togetherRoom.restore = old.restore;
+        libraryGeneration++;
+        clearTimeout(toastJob);
+        $('#toast').hidden = true;
+        applyTheme();
+        nav();
+        renderBar();
+        persist();
+      }
+    });
+    await group('启动链接与收藏界面', async () => {
+      const old = { api, prefs, play, queue, current, originalQueue, loadedId, resumeAt, heartModeEnabled };
+      let reads = 0,
+        at,
+        searchesBefore = searches.slice();
+      try {
+        prefs = {
+          ...prefs,
+          clipboardOnLaunch: false,
+          lyricSource: 'netease',
+          trackArtwork: true,
+          showPlayCount: true,
+        };
+        applyTheme();
+        const fixture = async () => {
+          reads++;
+          return '分享歌曲 https://music.163.com/#/song?id=78&tracking=ignore';
+        };
+        await launchInspector(fixture)();
+        assert(reads === 0, '关闭识别时不会访问剪贴板');
+        const room = parseLaunchLink(
+          'https://st.music.163.com/listen-together/share/?roomId=123&inviterId=456&extra=omit',
+        );
+        assert(
+          room?.kind === 'room' &&
+            !room.url.includes('extra') &&
+            parseLaunchLink('https://music.163.com/m/song?ID=105。')?.id === 105,
+          '本地识别移动版歌曲与一起听链接，只保留必要参数',
+        );
+        assert(
+          [
+            'https://music.163.com.example.org/song?id=3',
+            'https://music.163.com@invalid.test/song?id=1',
+            'https://music.163.com/song?id=0',
+            'https://music.163.com/song?id=1e4',
+            'file:///song?id=3',
+            'https://music.163.com/playlist?id=33',
+          ].every((x) => !parseLaunchLink(x)),
+          '忽略仿冒域名、非法编号和非歌曲链接',
+        );
+        const track = {
+          id: 78,
+          name: '测试歌曲',
+          ar: [{ name: '歌手', id: 36 }],
+          al: { id: 91, name: '专辑' },
+          dt: 200000,
+        };
+        api = async (path) => {
+          if (path === 'v3/song/detail') return { songs: [track] };
+          if (path === 'v1/discovery/simiSong') return { songs: [{ id: 79, name: '相似歌曲' }] };
+          if (path === 'song/lyric/v1')
+            return { lrc: { lyric: '[00:03.00]歌词' }, tlyric: { lyric: '[00:03.00]译文' } };
+          if (path === 'v1/resource/comments/R_SO_4_78')
+            return {
+              hotComments: [{ content: '精彩', user: { nickname: '用户' }, time: 1 }],
+              comments: [{ content: '最新', time: 1 }],
+            };
+          if (path === 'v6/playlist/detail')
+            return { playlist: { id: 51, name: '测试歌单', playCount: 12345, tracks: [track] } };
+          throw Error('未覆盖的歌曲请求 ' + path);
+        };
+        prefs.clipboardOnLaunch = true;
+        const inspect = launchInspector(fixture);
+        await inspect();
+        await inspect();
+        assert(
+          reads === 1 && dialog.open && !!$('#openLaunchLink') && !dialog.textContent.includes('tracking'),
+          '只读取一次模拟剪贴板，显示确认框，不显示原文',
+        );
+        $('#openLaunchLink').click();
+        await until(() => $('.song', page)?.dataset.id === '79');
+        assert(
+          route.name === 'song' &&
+            route.arg.id === 78 &&
+            searches.join() === searchesBefore.join() &&
+            $$('#page [data-a=songTab]').length === 3 &&
+            $('.collectionInfo h1').textContent === track.name,
+          '确认后进入歌曲详情和相似歌曲，未写入搜索记录',
+        );
+        actions.songTab('comments');
+        await until(() => $$('#songContent .comment').length === 2);
+        assert(
+          $('#songContent').textContent.includes('精彩') && $('#songContent').textContent.includes('最新'),
+          '详情页合并精彩评论和最新评论',
+        );
+        actions.songTab('lyrics');
+        await until(() => $('.songLyrics small'));
+        play = async (i, seconds) => {
+          at = seconds;
+        };
+        $('.songLyrics button').click();
+        await until(() => at !== undefined);
+        assert(
+          at === 3 && nowTrack().id === 78 && nowTrack().source === 91,
+          '点击翻译歌词从指定时间播放并保留专辑来源',
+        );
+        await go('detail', { kind: 'playlist', id: 51 });
+        const image = rect('.collectionTracks .song img');
+        assert(
+          near(image.width, 42) &&
+            near(image.height, 42) &&
+            near(rect('.collectionTracks .song').height, 54) &&
+            image.left < rect('.collectionTracks .index').left &&
+            rect('.collectionInfo .playCount').width > 0,
+          '歌单默认使用 42 像素封面、54 像素行高和播放量',
+        );
+        prefs.trackArtwork = false;
+        prefs.showPlayCount = false;
+        applyTheme();
+        assert(
+          !rect('.collectionTracks .song img').width &&
+            near(rect('.collectionTracks .song').height, 46) &&
+            !rect('.collectionInfo .playCount').width,
+          '关闭歌曲封面与播放量后恢复 46 像素紧凑行',
+        );
+      } finally {
+        if (dialog.open) dialog.close();
+        ({ api, prefs, play, queue, current, originalQueue, loadedId, resumeAt, heartModeEnabled } = old);
+        applyTheme();
+        renderBar();
+        historyPages = [];
+        await go('home', {}, true);
+      }
+    });
+    if (await rpc('loginTestOnly')) {
+      report.scope = 'login';
+      report.failures.push(...new Set(runtimeErrors));
+      report.passed = !report.failures.length;
+      return;
+    }
     await group('歌词', async () => {
       let v = decodeLyrics({
         yrc: { lyric: '[0,1500](0,600,0)你(600,900,0)好' },

@@ -264,12 +264,18 @@ const defaults = {
   home: ['daily', 'lists', 'new', 'tailored', 'albums', 'podcasts'],
   hidden: [],
   intro: false,
-  autoUpdate: false,
+  autoUpdate: true,
+  clipboardOnLaunch: false,
+  searchSuggestions: true,
+  startHeart: false,
+  trackArtwork: true,
+  showPlayCount: true,
   source: 'netease',
   area: 0,
 };
 let prefs = { ...defaults },
   queue = [],
+  heartModeEnabled = false,
   current = -1,
   historyList = [],
   recentStarts = [],
@@ -353,6 +359,7 @@ function persist(now = false) {
   const state = {
     prefs: { ...prefs, ...togetherRoom.saved },
     queue: queue.map(snapshotTrack),
+    heartModeEnabled,
     originalOrder: queueOrder(),
     current,
     historyList: historyList.map(snapshotTrack),
@@ -498,6 +505,7 @@ async function render(r, backwards = false) {
     if (seq !== pageToken) return;
     page.innerHTML = html;
     if (r.name === 'messages') messages.mount();
+    if (r.name === 'song') songPage.mount();
     if (r.name === 'local') localMusic.mount();
     markPlaying();
     $('main').scrollTop = r.scroll || 0;
@@ -638,16 +646,29 @@ $('#search').onsubmit = (e) => {
   e.preventDefault();
   dispatch('search', $('#query').value.trim());
 };
-$('#query').oninput = () => {
-  let q = $('#query').value.trim();
+let suggestionRequest = 0;
+function cancelSuggestions() {
+  suggestionRequest++;
   clearTimeout(pendingSearch);
   $('#suggest').hidden = true;
-  if (!q || togetherRoom.isLink(q) || prefs.source !== 'netease') return;
+}
+$('#query').oninput = () => {
+  const q = $('#query').value.trim();
+  cancelSuggestions();
+  if (!prefs.searchSuggestions || !q || togetherRoom.isLink(q) || prefs.source !== 'netease') return;
+  const request = suggestionRequest;
   pendingSearch = setTimeout(async () => {
     const list = await api('search/suggest/keyword', { s: q }, 'w+')
       .then((r) => r.result?.allMatch || [])
       .catch(() => []);
-    if ($('#query').value.trim() !== q || document.activeElement !== $('#query')) return;
+    if (
+      request !== suggestionRequest ||
+      !prefs.searchSuggestions ||
+      prefs.source !== 'netease' ||
+      $('#query').value.trim() !== q ||
+      document.activeElement !== $('#query')
+    )
+      return;
     const box = $('#suggest');
     box.innerHTML = [...new Set(list.map((i) => i.keyword))]
       .slice(0, 8)
@@ -682,6 +703,8 @@ function applyTheme() {
   }))
     document.documentElement.style.setProperty('--' + name, value);
   document.documentElement.dataset.theme = prefs.theme;
+  document.body.classList.toggle('trackArtwork', !!prefs.trackArtwork);
+  document.body.classList.toggle('showPlayCount', !!prefs.showPlayCount);
   document.documentElement.style.setProperty('--size', prefs.lyricSize + 'px');
   document.documentElement.style.setProperty('--size-factor', prefs.lyricSize / defaults.lyricSize);
   document.documentElement.style.setProperty('--flow-size', prefs.flowSize + 'px');
@@ -752,7 +775,7 @@ async function boot() {
   go('home');
   if (data.logged) loadAccount().catch(problem);
   if (!prefs.intro && !isTest) onboarding();
-  if (prefs.autoUpdate) checkUpdate(false).catch(() => {});
+  if (!isTest) launchPrompts().catch(() => {});
   if (isTest) await loadScript('test.js');
 }
 const scripts = new Map();

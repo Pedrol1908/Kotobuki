@@ -295,6 +295,7 @@ const togetherRoom = (() => {
         current = queue.indexOf(t);
       }
       originalQueue = null;
+      heartModeEnabled = false;
       Object.assign(prefs, { loop: 1, shuffle: false, similar: false, mix: 'off' });
       renderBar();
       updatePanel();

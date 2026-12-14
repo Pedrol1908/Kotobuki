@@ -111,9 +111,10 @@ function segment(k, title, options) {
 }
 actions.lyricChoice = (v, b) => {
   const { choice } = b.parentElement.dataset;
-  if (!['floatAlign', 'floatEffect'].includes(choice)) return;
+  if (!['floatAlign', 'floatEffect', 'theme'].includes(choice)) return;
   prefs[choice] = v;
   for (const item of b.parentElement.children) item.setAttribute('aria-pressed', String(item === b));
+  if (choice === 'theme') applyTheme();
   broadcast();
   persist();
 };

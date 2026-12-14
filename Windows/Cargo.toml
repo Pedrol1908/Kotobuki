@@ -1,6 +1,6 @@
 [package]
 name = "kotobuki"
-version = "0.9.2"
+version = "0.9.3"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "MeloX for Windows"

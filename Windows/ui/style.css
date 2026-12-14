@@ -843,6 +843,7 @@ header h1 {
   --item-width: var(--media-width, calc((100% - 72px) / 4));
 }
 .card {
+  position: relative;
   display: block;
   min-width: 0;
   text-align: left;
@@ -858,12 +859,42 @@ header h1 {
   width: 100%;
   aspect-ratio: 1;
   box-shadow: 0 2px 10px #00000013;
-  border-radius: 13px;
-  margin-bottom: 9px;
-  transition: filter 0.18s;
+  border-radius: 9px;
+  margin-bottom: 8px;
+  transition:
+    transform 0.18s ease-out,
+    box-shadow 0.18s ease-out;
 }
 .card:hover img {
-  filter: brightness(0.8);
+  transform: scale(1.018);
+  box-shadow: 0 6px 12px #0003;
+}
+.card .playCount {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 5px 7px;
+  background: rgb(0 0 0 / 48%);
+  color: white;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.card .playCount svg {
+  width: 10px;
+  height: 10px;
+  margin: 0;
+}
+body:not(.showPlayCount) .playCount {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card:hover img {
+    transform: none;
+  }
 }
 .card small:empty {
   display: none;
@@ -1580,25 +1611,7 @@ dialog:has(.timerChoices) {
   width: 80px;
   height: 80px;
 }
-.welcome .qr {
-  width: 224px;
-  height: 224px;
-  background: white;
-  image-rendering: pixelated;
-}
-.loginSheet #qr {
-  display: grid;
-  place-items: center;
-  min-height: 256px;
-}
-.loginSheet #qr:has(img) {
-  padding: 16px;
-  background: white;
-}
-.loginSheet.savingLogin button {
-  pointer-events: none;
-  opacity: 0.55;
-}
+
 .welcome h2 {
   color: var(--fg);
 }
@@ -2863,8 +2876,52 @@ body[data-style='pv'] .line.active > span {
   justify-content: flex-end;
 }
 /* Collection header and rows mirror DesktopCollectionHeader. */
-#page[data-view='detail'] {
+#page[data-view='detail'],
+#page[data-view='song'] {
   padding: 86px 42px 112px;
+}
+#page[data-view='song'] > .tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  max-width: 420px;
+  margin: 28px 0;
+  padding: 3px;
+  background: var(--hover);
+  border-radius: 9px;
+}
+#page[data-view='song'] > .tabs button {
+  border-radius: 7px;
+  padding: 4px;
+  font-size: 13px;
+}
+#page[data-view='song'] > .tabs .chosen {
+  color: var(--fg);
+  background: var(--surface);
+  box-shadow: 0 1px 4px #0002;
+}
+.collectionInfo b button,
+.albumCredit button {
+  font: inherit;
+  color: inherit;
+}
+.songLyrics {
+  display: grid;
+  gap: 22px;
+}
+.songLyrics button {
+  font-size: 22px;
+  font-weight: 700;
+  text-align: left;
+}
+.songLyrics small {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 400;
+}
+#songContent .comment img {
+  width: 36px;
+  height: 36px;
 }
 .collection {
   display: flex;
@@ -3085,15 +3142,131 @@ body[data-style='pv'] .line.active > span {
     inset 0 1px #ffffff18;
 }
 .loginSheet {
-  width: min(680px, 94vw);
+  width: min(680px, 96vw);
   height: min(620px, 96vh);
-  overflow: auto;
+  color: var(--fg);
+}
+.loginSheet #modal {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
 }
 .loginSheet .modalHead {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr;
+  place-items: center;
+  min-height: 48px;
+  padding: 0 70px;
+  margin: 0;
   background: var(--sheet);
 }
-.loginSheet .welcome {
-  min-height: min(460px, 72vh);
+.loginSheet .modalHead h2 {
+  font-size: 15px;
+  font-weight: 650;
+  margin: 0;
+}
+.loginSheet .modalHead button {
+  position: absolute;
+  left: 16px;
+  padding: 4px 10px;
+  color: var(--red);
+  border-radius: 12px;
+}
+.loginSheet button:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+.loginPicker {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  margin: 8px 16px 16px;
+  border-radius: 10px;
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.loginPicker button {
+  min-height: 26px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.loginPicker button[aria-selected='true'] {
+  background: var(--surface);
+  box-shadow: 0 1px 4px #0002;
+  font-weight: 600;
+}
+#loginBody {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 16px;
+  text-align: center;
+}
+#officialPane {
+  position: absolute;
+  inset: 0 16px;
+  pointer-events: none;
+}
+#loginBody #qr:empty {
+  display: none;
+}
+#loginBody #qr:has(img) {
+  padding: 16px;
+  background: white;
+}
+#loginBody .qr {
+  display: block;
+  width: min(224px, 48vw, calc(96vh - 256px));
+  aspect-ratio: 1;
+  image-rendering: pixelated;
+}
+#modal #loginBody p {
+  margin: 0;
+  color: var(--fg);
+  line-height: 1.6;
+}
+.smsTerms {
+  max-width: 440px;
+  text-wrap: balance;
+}
+.smsTerms .primary {
+  margin-top: 16px;
+}
+.smsTerms p button {
+  display: inline;
+  white-space: nowrap;
+  line-height: inherit;
+  color: var(--red);
+}
+.loginFooter {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  height: 64px;
+}
+.loginFooter .pill {
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 3px #0002,
+    inset 0 0 0 1px var(--line);
+}
+.loginFooter .pill:hover,
+.loginSheet .modalHead button:hover {
+  background: var(--hover);
+}
+.loginSheet.savingLogin button {
+  pointer-events: none;
+  opacity: 0.55;
 }
 .onboarding {
   width: min(760px, 96vw);
@@ -3320,6 +3493,69 @@ body[data-style='pv'] .line.active > span {
   min-height: 43px;
   font-size: 13px;
 }
+#preferences[data-tab='general'] .settings > h3 {
+  font-size: 14px;
+  margin: 18px 0 3px;
+}
+#preferences[data-tab='general'] .settings small {
+  font-size: 12px;
+  line-height: 1.5;
+  display: block;
+}
+#preferences .generalAccount > img.circle {
+  flex: none;
+  width: 42px;
+  height: 42px;
+}
+#preferences .generalAccount {
+  gap: 12px;
+  padding-block: 8px;
+}
+.generalAccount > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#page .collectionTracks .song,
+#page[data-view='song'] .song {
+  grid-template-columns: 24px minmax(64px, 1fr) minmax(70px, 28%) 40px 26px;
+  min-height: 46px;
+  height: 46px;
+  border-radius: 8px;
+  padding: 2px 8px;
+  gap: 12px;
+  font-size: 13.5px;
+  contain-intrinsic-size: auto 46px;
+  transition: background-color 0.16s ease-out;
+}
+#page .collectionTracks .song :is(.likeSlot, img),
+#page[data-view='song'] .song :is(.likeSlot, img),
+#page .collectionTracks.album .album,
+.trackArtwork #page .collectionTracks .song .album {
+  display: none;
+}
+#page .collectionTracks.album .song {
+  grid-template-columns: 24px minmax(64px, 1fr) 40px 26px;
+}
+.trackArtwork #page .collectionTracks .song {
+  grid-template-columns: 42px 24px minmax(60px, 1fr) 40px 26px;
+  min-height: 54px;
+  height: 54px;
+  contain-intrinsic-size: auto 54px;
+}
+.trackArtwork #page .collectionTracks .song img {
+  order: -1;
+  display: block;
+  width: 42px;
+  height: 42px;
+  border-radius: 6px;
+  transition: transform 0.16s ease-out;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .trackArtwork #page .collectionTracks .song:hover img {
+    transform: scale(1.025);
+  }
+}
 #preferences .setting select,
 .introForm .setting select,
 .setting button {
@@ -3418,6 +3654,13 @@ body[data-style='pv'] .line.active > span {
   #page[data-view='detail'] .song .album {
     display: block;
   }
+  #page[data-view='song'] .song .album,
+  #page .collectionTracks .song .album {
+    display: block;
+  }
+  #page[data-view='detail'] .collectionTracks.album .song .album {
+    display: none;
+  }
 }
 @container (max-width:655px) {
   .collection {
@@ -3435,10 +3678,14 @@ body[data-style='pv'] .line.active > span {
   .collectionButtons button {
     padding: 0 6px;
   }
-  #page[data-view='detail'] .song .album {
+  #page[data-view='detail'] .song .album,
+  #page .collectionTracks .song .album,
+  #page[data-view='song'] .song .album {
     display: none;
   }
-  #page[data-view='detail'] .song {
+  #page[data-view='detail'] .song,
+  #page .collectionTracks .song,
+  #page[data-view='song'] .song {
     grid-template-columns: 28px minmax(60px, 1fr) 40px 26px;
   }
   #page[data-view='home'] {
@@ -3473,7 +3720,9 @@ body[data-style='pv'] .line.active > span {
   .song time {
     display: none;
   }
-  #page[data-view='detail'] .song time {
+  #page[data-view='detail'] .song time,
+  #page[data-view='song'] .song time,
+  #page .collectionTracks .song time {
     display: block;
   }
   .actions {

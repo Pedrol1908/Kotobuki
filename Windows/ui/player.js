@@ -588,7 +588,12 @@ async function play(index, at = 0, remote = null, reload = null) {
   barState();
   try {
     audioGraph();
-    await ctx.resume();
+    if (ctx.state !== 'running' && !navigator.userActivation?.hasBeenActive) {
+      // Some managed WebView2 installations require an explicit user gesture.
+      await Promise.race([ctx.resume(), wait(2500)]);
+      if (request !== tokenPlay || remote?.signal.aborted) return;
+      if (ctx.state !== 'running') throw Error('请点击播放按钮继续');
+    } else await ctx.resume();
     let src = await resolveTrack(t);
     if (request !== tokenPlay || remote?.signal.aborted) return;
     const next = new Audio();
@@ -765,6 +770,7 @@ function queueOrder() {
 }
 function restoreQueue(state) {
   queue = Array.isArray(state.queue) ? state.queue : [];
+  heartModeEnabled = state.heartModeEnabled === true && queue.length > 0 && !togetherRoom.active;
   current = Number.isInteger(state.current) && queue[state.current] ? state.current : queue.length ? 0 : -1;
   originalQueue = null;
   const order = state.originalOrder;
@@ -780,10 +786,10 @@ function restoreQueue(state) {
 function previousRestarts(seconds) {
   return (prefs.previousRestarts && seconds > 5) || (current === 0 && prefs.loop !== 1);
 }
-async function playSet(list, at = 0, shuffle = false) {
+async function playSet(list, at = 0, shuffle = false, options = {}) {
   if (!list.length) return toast('列表为空');
-  const source = route.name === 'detail' && route.arg.kind === 'playlist' ? route.arg.id : 0;
-  const cleanList = list.map((t) => ({ ...t, source: t.source || source }));
+  const source = route.name === 'detail' && ['playlist', 'album'].includes(route.arg.kind) ? route.arg.id : 0;
+  const cleanList = list.map((t) => ({ ...t, source: options.source ?? (t.source || source) }));
   const request = ++tokenPlay;
   shuffle = shuffle && !togetherRoom.active;
   const order = shuffle ? await shuffled(cleanList) : cleanList;
@@ -791,15 +797,16 @@ async function playSet(list, at = 0, shuffle = false) {
   if (request !== tokenPlay) return;
   originalQueue = shuffle ? cleanList : null;
   prefs.shuffle = shuffle;
+  heartModeEnabled = !!options.heart && !togetherRoom.active;
   queue = order;
   current = at;
-  resumeAt = 0;
+  resumeAt = options.seconds || 0;
   loadedId = null;
   renderBar();
   updatePanel();
   shareQueue();
   try {
-    await play(at);
+    await play(at, resumeAt);
   } catch (e) {
     if (loadedId == null) {
       reportEnd();
@@ -1498,6 +1505,7 @@ function clearQueue() {
   reportEnd();
   loadedId = null;
   queue = [];
+  heartModeEnabled = false;
   originalQueue = null;
   prefs.shuffle = false;
   current = -1;
