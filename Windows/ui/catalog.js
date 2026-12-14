@@ -283,7 +283,7 @@ actions.shelf = (step, b) => {
   const row = b.parentElement.firstElementChild;
   const gap = parseFloat(getComputedStyle(row).gap);
   row.scrollBy({
-    left: +step * (row.clientWidth + gap),
+    left: +step * (row.parentElement.clientWidth + gap),
     behavior: motion.reduce.matches ? 'instant' : 'smooth',
   });
 };

@@ -1,4 +1,5 @@
 //! Direct transport corresponding to MeloXDesktop/Core/Networking/NeteaseDirectClient.swift.
+mod login;
 use aes::{
     cipher::{block_padding::Pkcs7, BlockEncrypt, BlockEncryptMut, KeyInit, KeyIvInit},
     Aes128,
@@ -79,15 +80,6 @@ fn cookie(jar: &Jar) -> String {
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join("; ")
-}
-fn receive(jar: &mut Jar, r: &ureq::Response) {
-    for c in r.all("set-cookie") {
-        if let Some((name, val)) = c.split(';').next().unwrap_or_default().split_once('=') {
-            if !name.is_empty() && !val.is_empty() {
-                jar.insert(name.trim().to_string(), val.to_string());
-            }
-        }
-    }
 }
 fn now() -> u128 {
     SystemTime::now()
@@ -182,7 +174,7 @@ pub fn media_url(url: &str) -> Result<String> {
 pub struct Net {
     pub http: ureq::Agent,
     auth: Mutex<Jar>,
-    pending: Mutex<(String, Jar)>,
+    pending: Mutex<Option<login::Attempt>>,
     file: PathBuf,
     device: String,
 }
@@ -233,72 +225,19 @@ impl Net {
         })
     }
     pub fn logged_in(&self) -> bool {
-        self.auth.lock().unwrap().contains_key("MUSIC_U")
+        login::has_session(&self.auth.lock().unwrap())
     }
     pub fn logout(&self) -> Result<V> {
+        let mut pending = self.pending.lock().unwrap();
+        let mut auth = self.auth.lock().unwrap();
+        *pending = None;
         if self.file.exists() {
             fs::remove_file(&self.file)?
         }
-        self.auth.lock().unwrap().clear();
-        *self.pending.lock().unwrap() = Default::default();
+        auth.clear();
         Ok(json!(true))
     }
-    pub fn login(&self, jar: Jar) -> Result<V> {
-        ensure!(
-            jar.get("MUSIC_U").is_some_and(|s| !s.is_empty()),
-            "未取得网易云登录状态"
-        );
-        let r = self
-            .http
-            .get(&format!("{SITE}/api/w/nuser/account/get"))
-            .set("Referer", SITE)
-            .set("x-os", "web")
-            .set("Cookie", &cookie(&jar))
-            .call()?;
-        let d = checked(json_body(r)?)?;
-        ensure!(d["account"]["id"].as_u64().unwrap_or(0) > 0, "账号验证失败");
-        save(&self.file, &secret(&serde_json::to_vec(&jar)?, true)?)?;
-        *self.auth.lock().unwrap() = jar;
-        Ok(d["profile"].clone())
-    }
-    pub fn qr(&self, key: &str) -> Result<V> {
-        let mut pending = self.pending.lock().unwrap();
-        let (route, form) = if key.is_empty() {
-            *pending = Default::default();
-            ("unikey", vec![("type", "3")])
-        } else {
-            ensure!(pending.0 == key, "请刷新二维码");
-            ("client/login", vec![("type", "3"), ("key", key)])
-        };
-        let r = self
-            .http
-            .post(&format!("{SITE}/api/login/qrcode/{route}"))
-            .set("Referer", &format!("{SITE}/"))
-            .set("x-os", "web")
-            .set("Cookie", &cookie(&pending.1))
-            .send_form(&form)?;
-        receive(&mut pending.1, &r);
-        let d = json_body(r)?;
-        if key.is_empty() {
-            let k = d["unikey"]
-                .as_str()
-                .or(d["data"]["unikey"].as_str())
-                .context("无法生成二维码，请使用官方网页登录")?;
-            pending.0 = k.into();
-            let url = Url::parse_with_params(&format!("{SITE}/login"), &[("codekey", k)])?;
-            let svg = qrcode::QrCode::new(url.as_str())?
-                .render::<qrcode::render::svg::Color>()
-                .build();
-            return Ok(
-                json!({"key":k,"img":format!("data:image/svg+xml;base64,{}",B64.encode(svg))}),
-            );
-        }
-        if d["code"] == 803 {
-            self.login(pending.1.clone())?;
-            *pending = Default::default()
-        }
-        Ok(json!({"code":d["code"]}))
-    }
+
     pub fn request(&self, path: &str, body: V, mode: &str) -> Result<V> {
         ensure!(allowed(path) && body.is_object(), "未知接口");
         let web = mode.starts_with('w');
@@ -316,8 +255,11 @@ impl Net {
             response
         })
     }
-    fn send(&self, path: &str, mut data: V, web: bool, log: bool) -> Result<V> {
-        let mut jar = self.auth.lock().unwrap().clone();
+    fn send(&self, path: &str, data: V, web: bool, log: bool) -> Result<V> {
+        let jar = self.auth.lock().unwrap().clone();
+        self.send_as(path, data, web, log, jar)
+    }
+    fn send_as(&self, path: &str, mut data: V, web: bool, log: bool, mut jar: Jar) -> Result<V> {
         let csrf = jar.get("__csrf").cloned().unwrap_or_default();
         let time = now();
         let response = if web {

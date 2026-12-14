@@ -60,6 +60,12 @@ impl App {
         let key = arg(&p, "id");
         let net = &self.net;
         let state = self.dir.join("player.json");
+        let attempt = || {
+            p["attempt"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .context("登录窗口已关闭")
+        };
         match arg(&p, "op") {
             "init" => Ok(
                 json!({"state":fs::read(state).ok().and_then(|b|serde_json::from_slice::<V>(&b).ok()),
@@ -86,8 +92,14 @@ impl App {
                 }
                 net.external(&p["request"])
             }
-            "qr" => net.qr(arg(&p, "key")),
-            "session" => Ok(json!(net.logged_in())),
+            "beginLogin" => Ok(net.begin_login(p["web"] == true)),
+            "loginStep" => net.login_step(attempt()?),
+            "commitLogin" => net.commit_login(attempt()?),
+            "cancelLogin" => {
+                net.cancel_login(attempt()?);
+                Ok(V::Null)
+            }
+            "restoreAccount" => net.restore_account(),
             "logout" => net.logout(),
             "match" => {
                 ensure!(arg(&p, "fp").len() < 60000, "无效的音频指纹");

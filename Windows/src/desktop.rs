@@ -1,3 +1,4 @@
+mod corners;
 mod floating;
 use crate::net::{self, Net};
 use anyhow::{ensure, Context, Result};
@@ -162,6 +163,9 @@ mod tests {
     }
 }
 unsafe fn resize(hwnd: HWND) {
+    if CUSTOM_FRAME.get() && !floating::active() {
+        corners::update(hwnd, MINI_ACTIVE.get());
+    }
     CONTROLLER.with(|cell| {
         if let Some(ctrl) = cell.borrow().as_ref() {
             let mut rect = RECT::default();
@@ -232,6 +236,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 b.bottom - b.top,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
+            resize(hwnd);
             LRESULT(0)
         }
         WM_CLOSE if CLOSING.get() == 1 => {
@@ -301,12 +306,31 @@ unsafe fn environment(dir: &Path) -> Result<ICoreWebView2Environment> {
     rx.recv()?
         .context("需要安装 Microsoft Edge WebView2 运行时")
 }
-unsafe fn controller(env: ICoreWebView2Environment, hwnd: HWND) -> Result<ICoreWebView2Controller> {
+unsafe fn controller(
+    env: ICoreWebView2Environment,
+    hwnd: HWND,
+    login_id: Option<u32>,
+) -> Result<ICoreWebView2Controller> {
     let (tx, rx) = mpsc::channel();
+    // A cancelled window can still be closing while a new one opens.
+    // Keep their private profiles separate from each other and from the player.
+    let private = if let Some(id) = login_id {
+        let factory = env.cast::<ICoreWebView2Environment10>()?;
+        let options = factory.CreateCoreWebView2ControllerOptions()?;
+        options.SetProfileName(&HSTRING::from(format!("Login-{id}")))?;
+        options.SetIsInPrivateModeEnabled(true)?;
+        Some((factory, options))
+    } else {
+        None
+    };
     CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
         Box::new(move |handler| {
-            env.CreateCoreWebView2Controller(hwnd, &handler)
-                .map_err(Into::into)
+            if let Some((factory, options)) = private {
+                factory.CreateCoreWebView2ControllerWithOptions(hwnd, &options, &handler)
+            } else {
+                env.CreateCoreWebView2Controller(hwnd, &handler)
+            }
+            .map_err(Into::into)
         }),
         Box::new(move |hr, ctrl| {
             hr?;
@@ -400,7 +424,7 @@ pub fn open(target: &str) -> Result<()> {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Main,
-    Login,
+    Login(u32),
     Lyrics,
     TestLyrics,
     Test,
@@ -431,7 +455,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             ..Default::default()
         };
         RegisterClassW(&wc);
-        CUSTOM_FRAME.set(kind != Kind::Login);
+        CUSTOM_FRAME.set(!matches!(kind, Kind::Login(_)));
         let lyric = matches!(kind, Kind::Lyrics | Kind::TestLyrics);
         let _panel = if lyric {
             let Some(panel) = floating::Panel::acquire() else {
@@ -445,7 +469,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         let (width, height) = if lyric {
             (420., 96.)
-        } else if kind == Kind::Login {
+        } else if matches!(kind, Kind::Login(_)) {
             (960., 700.)
         } else {
             (1272., 600.)
@@ -464,7 +488,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             },
             class,
             match kind {
-                Kind::Login => w!("网易云音乐 · 官方登录"),
+                Kind::Login(_) => w!("网易云音乐 · 官方登录"),
                 Kind::Lyrics | Kind::TestLyrics => w!("Kotobuki · 悬浮歌词"),
                 _ => w!("Kotobuki  ·  MeloX"),
             },
@@ -482,7 +506,23 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             Some(instance),
             None,
         )?;
-        let ctrl = controller(environment(&dir)?, hwnd)?;
+        let env = environment(&dir)?;
+        let login_id = match kind {
+            Kind::Login(id) => Some(id),
+            _ => None,
+        };
+        if kind == Kind::Test {
+            let probe = controller(env.clone(), hwnd, Some(0))?;
+            let profile = probe
+                .CoreWebView2()?
+                .cast::<ICoreWebView2_13>()?
+                .Profile()?;
+            let mut private = windows_core::BOOL::default();
+            profile.IsInPrivateModeEnabled(&mut private)?;
+            probe.Close()?;
+            ensure!(private.as_bool(), "官方登录窗口未启用隐私模式");
+        }
+        let ctrl = controller(env, hwnd, login_id)?;
         if lyric {
             floating::setup(hwnd, &ctrl, &dir, kind == Kind::TestLyrics)?;
         }
@@ -506,11 +546,11 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
         if kind == Kind::Main {
             CLOSING.set(1);
         }
-        if kind == Kind::Login {
+        if let Kind::Login(attempt) = kind {
+            ensure!(net.web_waiting(attempt), "登录已取消");
             settings.SetIsWebMessageEnabled(false)?;
             let manager = view.cast::<ICoreWebView2_2>()?.CookieManager()?;
-            manager.DeleteAllCookies()?;
-            login = Some(manager);
+            login = Some((attempt, manager));
             view.Navigate(w!("https://music.163.com/#/login"))?;
             SetTimer(Some(hwnd), 3, 1100, None);
         } else {
@@ -700,21 +740,43 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
                         text if lyric && text.starts_with("height:") => {
                             floating::configure(hwnd, text)
                         }
+                        "probe-corners" if kind == Kind::Test => {
+                            if let Some(sender) = sender {
+                                let result = if corners::rounded(hwnd) {
+                                    "corners:rounded"
+                                } else {
+                                    "corners:flat"
+                                };
+                                sender.PostWebMessageAsString(&HSTRING::from(result))?;
+                            }
+                        }
                         "probe-lock" if kind == Kind::TestLyrics => {
                             if let Some(sender) = sender {
                                 let status = format!("locked:{}", floating::locked());
                                 sender.PostWebMessageAsString(&HSTRING::from(status))?;
                             }
                         }
-                        "login" | "lyrics" | "lyrics-restore"
+                        text if text.starts_with("login:") && kind == Kind::Main => {
+                            let Ok(id) = text[6..].parse::<u32>() else {
+                                return Ok(());
+                            };
+                            if !net2.web_waiting(id) {
+                                return Ok(());
+                            }
+                            let n = net2.clone();
+                            let path = folder.clone();
+                            std::thread::spawn(move || {
+                                let _ = run(path, String::new(), n.clone(), Kind::Login(id));
+                                n.web_result(id, None);
+                            });
+                        }
+                        "lyrics" | "lyrics-restore"
                             if kind == Kind::Main || (kind == Kind::Test && cmd == "lyrics") =>
                         {
                             if cmd == "lyrics-restore" && !floating::restore_visible(&folder) {
                                 return Ok(());
                             }
-                            let which = if cmd == "login" {
-                                Kind::Login
-                            } else if kind == Kind::Test {
+                            let which = if kind == Kind::Test {
                                 Kind::TestLyrics
                             } else {
                                 Kind::Lyrics
@@ -872,7 +934,7 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             };
             view.Navigate(&HSTRING::from(format!("{url}{suffix}")))?;
         }
-        if matches!(kind, Kind::Main | Kind::Login) {
+        if matches!(kind, Kind::Main | Kind::Login(_)) {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }
         let start = Instant::now();
@@ -883,12 +945,13 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
         let (tx, rx) = mpsc::channel();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_TIMER && msg.hwnd == hwnd {
-                if let Some(manager) = &login {
+                if let Some((id, manager)) = &login {
                     if let Ok(jar) = rx.try_recv() {
-                        if net.login(jar).is_ok() {
-                            let _ = DestroyWindow(hwnd);
-                            continue;
-                        }
+                        net.web_result(*id, Some(jar));
+                    }
+                    if !net.web_waiting(*id) {
+                        let _ = DestroyWindow(hwnd);
+                        continue;
                     }
                     let sender = tx.clone();
                     manager.GetCookies(
@@ -921,9 +984,6 @@ pub fn run(dir: PathBuf, url: String, net: Arc<Net>, kind: Kind) -> Result<()> {
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
-        }
-        if let Some(m) = login {
-            let _ = m.DeleteAllCookies();
         }
         SetThreadExecutionState(ES_CONTINUOUS);
         CONTROLLER.with(|c| *c.borrow_mut() = None);

@@ -1,4 +1,4 @@
-# Kotobuki 0.9.0 桌面布局核对
+# Kotobuki 0.9.2 桌面布局核对
 
 以 [MeloXDesktop 的 0b5ee73 版](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460/MeloXDesktop) 为依据。对照[主页](https://melox.luoxe.cn/mac/home.png)、[播放页](https://melox.luoxe.cn/mac/immersive-player.png)、[歌单](https://melox.luoxe.cn/mac/playlist.png)、[队列](https://melox.luoxe.cn/mac/queue.png)、[歌词侧栏](https://melox.luoxe.cn/mac/lyrics-pane.png)和[账户](https://melox.luoxe.cn/mac/account.png)检查主要位置。官网示例和仓库有出入时取该提交的 Swift 代码及[中文资源](../MeloXLocalization/zh-Hans.lproj/Localizable.strings)，因此侧栏也列出收藏专辑、关注歌手和本地音乐。
 
@@ -24,6 +24,12 @@
 | 一起听 | [DesktopListenTogetherView](../MeloXDesktop/Features/ListenTogether/DesktopListenTogetherView.swift) | 窗口 620 × 620，标题字号 28、内边距 26。房间信息内边距 28，歌曲封面 72，头像 40。邀请框在两到四行之间调整。小屏幕限制高度并滚动内容。 |
 | 私信和联系人 | [DesktopMessagesView](../MeloXDesktop/Features/Messages/DesktopMessagesView.swift) | 对话列表默认宽 330，可在 270 到 410 之间拖动，受聊天区剩余宽度限制。对话头像 44，当前联系人头像 38，标题栏高 64。发起私信窗口最大 480 × 600。窄窗口改成单栏。 |
 | 分享歌词 | [歌词分享](../MeloX/Features/Player/Lyrics/Sharing) | 参考移动端选段逻辑。在桌面窗口保留键盘、滚动、复制和系统分享。 |
+
+## 窗口和卡片圆角
+
+主窗口参照官网双倍图取约 26 个逻辑像素的圆角半径，迷你窗口取 16。Windows 自绘窗口通过 [SetWindowRgn](src/desktop/corners.rs) 裁剪实际显示区域，按 DPI 和尺寸更新，最大化时取消裁剪。WebView2 内容截图不包含系统窗框，测试会额外读取真实窗口区域，检查四角、四边中点和中心。不同显示器上边缘的抗锯齿与 macOS 会有差异。
+
+主页快捷卡片采用上游的 15 点圆角和悬停放大系数 1.012。滚动区预留放大与阴影空间，保持首张卡片起点和分页宽度。支持 CSS `corner-shape` 的 WebView2 使用超椭圆曲线。
 
 ## 复测
 

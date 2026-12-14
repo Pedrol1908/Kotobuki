@@ -372,6 +372,7 @@ function snapshotTrack(t) {
   return track;
 }
 function modal(title, html, wide = false) {
+  cancelLogin();
   modalId++;
   $('#modal').innerHTML =
     `<div class="modalHead"><h2>${esc(title)}</h2>${btn('dismiss', 'close', '关闭')}</div>${html}`;
@@ -572,15 +573,16 @@ document.addEventListener(
 dialog.addEventListener('close', () => {
   (preferences.open ? preferences : document.body).append($('#toast'));
   if (!dialog.open) {
+    cancelLogin();
     modalId++;
     $('#modal').replaceChildren();
   }
 });
 dialog.addEventListener('cancel', (e) => {
-  if (dialog.classList.contains('onboarding')) e.preventDefault();
+  if (dialog.matches('.onboarding,.savingLogin')) e.preventDefault();
 });
 dialog.addEventListener('click', (e) => {
-  if (e.target === dialog && !dialog.classList.contains('onboarding')) dialog.close();
+  if (e.target === dialog && !dialog.matches('.onboarding,.savingLogin')) dialog.close();
 });
 document.addEventListener('keydown', (e) => {
   if (preferences.open || e.defaultPrevented || e.isComposing) return;
@@ -748,12 +750,7 @@ async function boot() {
   if (!isTest) web('lyrics-restore');
   nav();
   go('home');
-  if (data.logged)
-    loadAccount()
-      .then(() => {
-        if (route.name === 'home') render(route);
-      })
-      .catch(problem);
+  if (data.logged) loadAccount().catch(problem);
   if (!prefs.intro && !isTest) onboarding();
   if (prefs.autoUpdate) checkUpdate(false).catch(() => {});
   if (isTest) await loadScript('test.js');

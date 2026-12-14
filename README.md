@@ -1,6 +1,6 @@
 # Kotobuki · MeloX for Windows
 
-**[下载 Windows 0.9.0，含非商用文字 PV 组件](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.9.0/Kotobuki-Windows-x64-with-TextPV.zip)**　[单独下载 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.9.0/Kotobuki-Windows-x64.exe)　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
+**[下载 Windows 0.9.2，含非商用文字 PV 组件](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.9.2/Kotobuki-Windows-x64-with-TextPV.zip)**　[单独下载 EXE](https://github.com/Pedrol1908/Kotobuki/releases/download/windows-v0.9.2/Kotobuki-Windows-x64.exe)　[全部版本和校验文件](https://github.com/Pedrol1908/Kotobuki/releases)　[Mac 布局对照](Windows/LAYOUT.md)　[功能对照与限制](Windows/PORTING.md)　[原版说明](README.upstream.md)
 
 Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windows 移植版。基于北京时间 2026 年 12 月 12 日的 [`0b5ee73`](https://github.com/youshen2/MeloX/commit/0b5ee73a9d0adfc4e35620059c90db033efa0460)，保留原始提交历史和 Apple 平台工程。[GitHub fork](https://github.com/Pedrol1908/MeloX) 单独保留上游基线。
 
@@ -21,6 +21,12 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 | 音量 | ↑ 或 ↓ |
 | 歌词、队列、迷你窗口、沉浸窗口 | L、Q、M、F |
 | 搜索、设置、关闭面板 | Ctrl + F、Ctrl + 逗号、Esc |
+
+## 0.9.2 扫码登录与圆角
+
+- 手机确认后，播放器会验证账号并加密保存会话。左下角显示昵称后即可使用，歌单和收藏在后台同步。网络中断时可以点击「重新验证」，无需每次重新扫码。
+- 若网易云在生成二维码或查询扫码结果时返回 8821，旧二维码会停用。点击「打开网易云官方扫码」进入独立的官方登录窗口，或刷新二维码。详见[登录说明](Windows/ACCOUNT.md)。
+- 常规窗口和迷你窗口按显示缩放裁圆，最大化时铺满工作区。首页精选卡片悬停放大时保留完整圆角。[布局核对](Windows/LAYOUT.md)
 
 ## 0.9.0 播放队列、均衡器与背景动画
 
@@ -87,7 +93,7 @@ Kotobuki 是 [youshen2/MeloX](https://github.com/youshen2/MeloX) 的独立 Windo
 
 ## 版本范围
 
-0.9.0 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、公开播客播放、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。BeatNet 已用合成音频验证，尚未与同一曲库在 Mac 上逐曲比较。文字 PV 在 Windows 上的字体、合成和部分效果尚有差异。Apple Watch、实时活动和灵动岛等没有 Windows 原生等价物。详见 [166 项上游功能对照](Windows/PORTING.md)。
+0.9.2 是预览版。已在 Windows 上实际运行并检查在线搜索与试听、离线播放、进度跳转、歌词、公开播客播放、歌单详情、队列和音源包。私信、歌单变更、会员下载、云盘写入、多人同步等仍需真实账户联测。BeatNet 已用合成音频验证，尚未与同一曲库在 Mac 上逐曲比较。文字 PV 在 Windows 上的字体、合成和部分效果尚有差异。Apple Watch、实时活动和灵动岛等没有 Windows 原生等价物。详见 [166 项上游功能对照](Windows/PORTING.md)。
 
 - 设置、播放快照、音乐索引和 WebView2 用户数据位于 `%LOCALAPPDATA%\Kotobuki`。网易云会话使用 Windows DPAPI 按当前用户加密。播放器历史、音乐路径和偏好是本地明文数据。
 - 下载目录为 `%USERPROFILE%\Music\Kotobuki`。只导入信任的音乐源包。外部音源收到使用该音源时的搜索词和相应请求。

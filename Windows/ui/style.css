@@ -615,6 +615,7 @@ header h1 {
 }
 .shelf {
   position: relative;
+  display: flow-root;
 }
 .shelf > button {
   position: absolute;
@@ -656,6 +657,11 @@ header h1 {
   gap: 20px;
   --item-width: var(--hero-width, calc((100% - 40px) / 3));
   container-type: inline-size;
+  /* The scroller clips both axes. Leave room for the zoom and shadow on
+     all four edges without moving the first card or changing page width. */
+  padding: 10px 9px 18px;
+  margin: -10px -9px -18px;
+  scroll-padding-inline: 9px;
 }
 .hero {
   position: relative;
@@ -670,10 +676,11 @@ header h1 {
   text-align: left;
   color: #fff;
   border-radius: 15px;
-  box-shadow: 0 3px 6px #0001;
+  corner-shape: superellipse(1.25);
+  box-shadow: 0 3px 6px #0000001a;
   transition:
     transform 0.16s,
-    filter 0.16s;
+    box-shadow 0.16s;
 }
 .hero.recommended {
   aspect-ratio: 1;
@@ -759,11 +766,11 @@ header h1 {
 .hero img ~ .i {
   display: none;
 }
-.hero:hover {
+.hero:not(.recommended):hover:not(:disabled) {
   transform: scale(1.012);
-  filter: brightness(1.065);
+  box-shadow: 0 9px 18px #00000038;
 }
-.hero:active {
+.hero:not(.recommended):active:not(:disabled) {
   transform: scale(0.985);
 }
 .hero > .i {
@@ -1574,8 +1581,23 @@ dialog:has(.timerChoices) {
   height: 80px;
 }
 .welcome .qr {
-  width: 228px;
-  height: 228px;
+  width: 224px;
+  height: 224px;
+  background: white;
+  image-rendering: pixelated;
+}
+.loginSheet #qr {
+  display: grid;
+  place-items: center;
+  min-height: 256px;
+}
+.loginSheet #qr:has(img) {
+  padding: 16px;
+  background: white;
+}
+.loginSheet.savingLogin button {
+  pointer-events: none;
+  opacity: 0.55;
 }
 .welcome h2 {
   color: var(--fg);

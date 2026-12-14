@@ -37,27 +37,159 @@ async function refreshLibrary() {
   if (Array.isArray(ids)) liked = new Set(ids);
   markPlaying();
 }
-async function loadAccount() {
-  let d = await api('w/nuser/account/get').catch(() => ({}));
-  if (!d.profile) d = await api('nuser/account/get');
-  if (!d.profile) throw Error('当前账号登录状态已过期，请重新登录');
-  if (profile?.userId !== d.profile.userId) {
+let accountRevision = 0;
+function activateAccount(user) {
+  if (!(user?.userId > 0)) throw Error('网易云暂未返回有效账号');
+  if (profile?.userId !== user.userId) {
     leaveRoom();
     accountLists = [];
     liked.clear();
     libraryGeneration++;
   }
-  profile = d.profile;
-  togetherRoom.restore().catch(() => {});
+  profile = user;
   nav();
-  await refreshLibrary();
+  togetherRoom.restore().catch(() => {});
+  // Account verification is complete. Library sync cannot turn it into a failed login.
+  return refreshLibrary().catch(() => {
+    if (profile === user) toast('已登录，音乐库同步失败。可在「收藏歌单」中重试。', 5500);
+  });
 }
-async function signedIn() {
-  await loadAccount();
-  if (dialog.open) dialog.close();
-  toast(`已登录 ${profile.nickname}`);
-  refreshSettings();
-  render(route);
+async function loadAccount() {
+  const revision = ++accountRevision;
+  let user;
+  try {
+    user = await rpc('restoreAccount');
+  } catch (e) {
+    if (revision === accountRevision) toast('恢复登录失败，' + e.message, 5500);
+    return;
+  }
+  if (revision !== accountRevision) return;
+  await activateAccount(user);
+  if (profile === user && ['home', 'liked'].includes(route.name)) render(route);
+}
+let activeLogin;
+function cancelLogin() {
+  const login = activeLogin;
+  activeLogin = null;
+  if (login?.attempt != null) rpc('cancelLogin', { attempt: login.attempt }).catch(() => {});
+}
+function currentLogin(login) {
+  return activeLogin === login && dialog.open && modalId === login.modal;
+}
+async function runLogin(login) {
+  if (!login || login.busy || !currentLogin(login)) return;
+  login.busy = true;
+  const status = $('#qrText'),
+    qr = $('#qr'),
+    retry = $('[data-a=retryLogin]', dialog);
+  retry.hidden = true;
+  let failures = 0;
+  try {
+    while (currentLogin(login)) {
+      let reply;
+      try {
+        if (login.attempt == null) {
+          login.attempt = await rpc('beginLogin', { web: login.browser });
+          if (!currentLogin(login)) {
+            await rpc('cancelLogin', { attempt: login.attempt }).catch(() => {});
+            return;
+          }
+          if (login.browser) web('login:' + login.attempt);
+        }
+        if (login.confirmed) status.textContent = '已确认，正在验证账号…';
+        reply = await rpc('loginStep', { attempt: login.attempt });
+      } catch (e) {
+        if (!currentLogin(login)) return;
+        if (++failures >= 3) throw e;
+        status.textContent = (login.confirmed ? '已确认，正在重新验证账号' : '正在重新连接网易云') + '…';
+        await login.delay(failures * 1000);
+        continue;
+      }
+      if (!currentLogin(login)) return;
+      failures = 0;
+      if (reply.state === 'reauthorize') {
+        // The backend has discarded the key. A retry must start a fresh attempt.
+        login.ended = true;
+        qr.replaceChildren();
+        const official = $('[data-a=webLogin]', dialog);
+        official.textContent = '打开网易云官方扫码';
+        official.classList.add('primary');
+        qr.append(official);
+        status.textContent = '网易云未完成授权（8821），旧码已停用。请在官方窗口用手机扫码，或刷新二维码。';
+        official.focus();
+        return;
+      }
+      if (reply.state === 'verified') {
+        login.saving = true;
+        status.textContent = '账号已验证，正在保存…';
+        dialog.classList.add('savingLogin');
+        $('#modal').inert = true;
+        let user;
+        try {
+          user = await rpc('commitLogin', { attempt: login.attempt });
+        } finally {
+          dialog.classList.remove('savingLogin');
+          $('#modal').inert = false;
+        }
+        if (!currentLogin(login)) return;
+        activeLogin = null;
+        dialog.close();
+        toast('已登录 ' + user.nickname);
+        const synced = activateAccount(user);
+        refreshSettings();
+        const page = route;
+        await synced;
+        if (profile === user && route === page) render(route);
+        return;
+      }
+      if (reply.state === 'expired' || reply.state === 'closed') {
+        login.ended = true;
+        qr.replaceChildren();
+        status.textContent =
+          reply.state === 'expired' ? '二维码已过期，请刷新' : '官方登录窗口已关闭，可重新打开';
+        return;
+      }
+      if (reply.state === 'confirmed') {
+        login.confirmed = true;
+        qr.innerHTML = '<i class="spinner"></i>';
+        continue;
+      }
+      if (reply.img) qr.innerHTML = imgQR(reply.img);
+      if (reply.state === 'web') {
+        status.textContent = '请在官方窗口扫码。如未显示二维码，请点击右上角「登录」。完成后将自动验证。';
+      } else if (reply.state === 'scanned') {
+        login.scanned = true;
+        status.textContent = '已扫码，请在手机上确认';
+      } else if (reply.state === 'waiting') {
+        status.textContent = login.scanned
+          ? '已扫码，正在等待网易云返回授权结果…'
+          : '使用网易云音乐 App 扫码确认';
+      } else throw Error('无法识别网易云登录状态');
+      await login.delay(1000);
+    }
+  } catch (e) {
+    if (!currentLogin(login)) return;
+    if (!qr.querySelector('img')) qr.replaceChildren();
+    status.textContent = (login.confirmed && !login.saving ? '已确认，账号验证失败。' : '') + e.message;
+    retry.textContent = login.saving ? '重新保存' : login.confirmed ? '重新验证' : '重试';
+    retry.hidden = false;
+  } finally {
+    login.busy = false;
+    login.saving = false;
+  }
+}
+function signInSheet(browser = false, delay = wait) {
+  accountRevision++;
+  const m = modal(
+    '登录网易云音乐',
+    `<div class="welcome"><div id="qr"><i class="spinner"></i></div>
+       <p id="qrText" role="status" aria-live="polite">${browser ? '正在打开官方登录窗口…' : '正在生成二维码…'}</p>
+       <div class="row">${pill('retryLogin', '重试', '', '', 'primary')}${pill('account', browser ? '返回扫码登录' : '刷新二维码')}${pill('webLogin', browser ? '重新打开' : '官方网页登录')}</div>
+       <small>登录会话使用 Windows 当前用户密钥加密保存在本机。</small></div>`,
+  );
+  dialog.classList.add('loginSheet');
+  activeLogin = { modal: m, browser, delay };
+  return runLogin(activeLogin);
 }
 async function account() {
   if (profile) {
@@ -73,43 +205,9 @@ async function account() {
     dialog.classList.add('accountSheet');
     return;
   }
-  const m = modal(
-    '登录网易云音乐',
-    `<div class="welcome"><div id="qr">${loading}</div><p id="qrText">使用网易云音乐 App 扫码确认</p><div class="row">${pill('account', '刷新二维码')}${pill('webLogin', '官方网页登录', '', '', 'primary')}</div><small>登录会话使用 Windows 当前用户密钥加密保存在本机。</small></div>`,
-  );
-  dialog.classList.add('loginSheet');
-  try {
-    const d = await rpc('qr');
-    if (!dialog.open || modalId !== m) return;
-    $('#qr').innerHTML = imgQR(d.img);
-    while (dialog.open && m === modalId) {
-      await wait(2000);
-      if (!dialog.open || m !== modalId) break;
-      const r = await rpc('qr', { key: d.key });
-      if (m !== modalId) return;
-      if (r.code === 803) return signedIn();
-      $('#qrText').textContent =
-        { 802: '已扫码，请在手机上确认', 801: '使用网易云音乐 App 扫码确认', 800: '二维码已过期，请刷新' }[
-          r.code
-        ] || '请刷新二维码';
-      if (![801, 802].includes(r.code)) break;
-    }
-  } catch (e) {
-    if (dialog.open && modalId === m) $('#qr').textContent = e.message;
-  }
+  return signInSheet();
 }
 const imgQR = (s) => `<img class="qr" alt="网易云登录二维码" src="${esc(s)}">`;
-async function webLogin() {
-  let m = modal(
-    '官方网页登录',
-    `<p>请在新打开的网易云音乐窗口中完成登录，验证通过后该窗口将自动关闭。</p>${pill('checkSession', '我已登录')}`,
-  );
-  web('login');
-  while (dialog.open && modalId === m) {
-    await wait(1600);
-    if (modalId === m && (await rpc('session'))) return signedIn();
-  }
-}
 views.profile = async ({ id }) => {
   let d = await api('v1/user/detail/' + id, {}, 'w').catch(() =>
       api('w/v1/user/detail/' + id, { all: 'true', userId: +id }, 'e'),
@@ -192,12 +290,14 @@ Object.assign(actions, {
     dialog.close();
     return go(routeName);
   },
-  webLogin,
+  webLogin: () => signInSheet(true),
+  retryLogin: () => (activeLogin?.ended ? signInSheet(activeLogin.browser) : runLogin(activeLogin)),
   like,
   subscribe,
-  checkSession: signedIn,
   logout: async () => {
     if (!confirm('确定退出登录并清除本机保存的会话？')) return;
+    accountRevision++;
+    libraryGeneration++;
     await rpc('logout');
     if (dialog.open) dialog.close();
     profile = null;

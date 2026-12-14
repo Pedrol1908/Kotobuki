@@ -41,6 +41,20 @@
     await wait(400);
   };
   const layout = (report.layout = {});
+  async function checkCorners(label) {
+    let reply;
+    const receive = ({ data }) => {
+      if (typeof data === 'string' && data.startsWith('corners:')) reply = data;
+    };
+    window.chrome.webview.addEventListener('message', receive);
+    try {
+      web('probe-corners');
+      await until(() => !!reply);
+      assert(reply === 'corners:rounded', label + '四角已裁圆且边缘可用');
+    } finally {
+      window.chrome.webview.removeEventListener('message', receive);
+    }
+  }
   const save = () => rpc('test', { report });
   const until = async (fn) => {
     for (let n = 0; n < 120; n++) {
@@ -56,6 +70,175 @@
     prefs.theme = 'dark';
     prefs.intro = true;
     applyTheme();
+    await group('扫码登录', async () => {
+      const old = { rpc, api, profile, liked, accountLists, render, restore: togetherRoom.restore };
+      const user = { userId: 42, nickname: '小雨' };
+      let steps = [],
+        generated = 0,
+        commits = 0,
+        stop,
+        rejectSync,
+        failedSave = false;
+      const statuses = [],
+        cancelled = [];
+      const tick = async () => {
+        statuses.push($('#qrText').textContent);
+      };
+      try {
+        profile = null;
+        liked = new Set();
+        togetherRoom.restore = async () => {};
+        render = async () => {};
+        api = async (path) => {
+          if (path === 'user/playlist')
+            return new Promise((_, reject) => {
+              rejectSync = reject;
+            });
+          throw Error('不应再次获取账号资料');
+        };
+        rpc = async (op, args) => {
+          if (op === 'beginLogin') return ++generated;
+          if (op === 'cancelLogin') {
+            cancelled.push(args.attempt);
+            return;
+          }
+          if (op === 'restoreAccount') return user;
+          if (op === 'commitLogin') {
+            if (failedSave) throw Error('本机保存失败');
+            commits++;
+            return user;
+          }
+          if (op !== 'loginStep') return old.rpc(op, args);
+          const step = steps.shift();
+          if (step === 'delay')
+            return new Promise((resolve) => {
+              stop = resolve;
+            });
+          if (step === 'error') throw Error('连接中断');
+          if (step === 'qr')
+            return {
+              state: 'waiting',
+              img: 'data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E',
+            };
+          if (step === 'reauthorize') return { state: step, code: 8821 };
+          return { state: step };
+        };
+        steps = ['waiting', 'scanned', 'waiting', 'confirmed', 'error', 'verified'];
+        const done = signInSheet(false, tick);
+        await until(() => !!rejectSync);
+        assert(
+          statuses[1].includes('手机') &&
+            statuses[2].includes('等待网易云') &&
+            statuses[3].includes('重新验证'),
+          '扫码后短暂回到等待状态，不再要求重新扫码',
+        );
+        assert(
+          !dialog.open && $('#me b').textContent === user.nickname && generated === 1 && commits === 1,
+          '验证重试成功，音乐库返回前已更新账户并关闭窗口',
+        );
+        rejectSync(Error('模拟歌单加载失败'));
+        await done;
+        assert(
+          profile === user && $('#toast').textContent.includes('音乐库同步失败'),
+          '歌单失败保留已验证的账户',
+        );
+        profile = null;
+        steps = ['scanned', 'confirmed', 'error', 'error', 'error'];
+        await signInSheet(false, tick);
+        assert(
+          dialog.open &&
+            $('#qrText').textContent.includes('账号验证失败') &&
+            $('[data-a=retryLogin]', dialog).textContent === '重新验证' &&
+            !$('#qr img'),
+          '连续验证失败保留重试入口，移除扫码提示',
+        );
+        failedSave = true;
+        steps = ['verified'];
+        await actions.retryLogin();
+        assert(
+          !profile && !$('#modal').inert && $('[data-a=retryLogin]', dialog).textContent === '重新保存',
+          '会话保存失败不误报登录成功',
+        );
+        failedSave = false;
+        api = async (path) => (path === 'user/playlist' ? { playlist: [] } : { ids: [7] });
+        steps = ['verified'];
+        await actions.retryLogin();
+        assert(
+          profile === user && liked.has(7) && commits === 2 && generated === 2,
+          '手动重试沿用同一次授权',
+        );
+        profile = null;
+        steps = ['delay', 'expired'];
+        const late = signInSheet(false, tick);
+        await until(() => !!stop);
+        await signInSheet(false, tick);
+        stop({ state: 'verified' });
+        await late;
+        assert(
+          !profile && commits === 2 && cancelled.includes(3) && $('#qrText').textContent.includes('过期'),
+          '刷新二维码后丢弃旧验证结果并标明过期',
+        );
+        stop = null;
+        steps = ['delay'];
+        const closed = signInSheet(false, tick);
+        await until(() => !!stop);
+        dialog.close();
+        stop({ state: 'verified' });
+        await closed;
+        await until(() => cancelled.includes(5));
+        assert(commits === 2 && !profile, '关闭扫码窗口取消尚未完成的授权');
+        steps = ['qr', 'scanned', 'reauthorize', 'verified'];
+        await signInSheet(false, tick);
+        const official = $('#qr [data-a=webLogin]');
+        assert(
+          steps.length === 1 &&
+            !profile &&
+            commits === 2 &&
+            !$('#qr img') &&
+            $('#qrText').textContent.includes('8821') &&
+            $('[data-a=retryLogin]', dialog).hidden &&
+            official?.classList.contains('primary'),
+          '8821 立即停用旧码，停止轮询并提供官方扫码入口',
+        );
+        steps = ['closed'];
+        official.click();
+        await until(() => $('#qrText')?.textContent.includes('已关闭'));
+        assert(
+          activeLogin.browser && generated === 7 && cancelled.includes(6) && !profile && commits === 2,
+          '从 8821 转入官方登录，关闭官方窗口不保存账号',
+        );
+        steps = ['reauthorize'];
+        await signInSheet(false, tick);
+        steps = ['expired'];
+        $('[data-a=account]', dialog).click();
+        await until(() => $('#qrText')?.textContent.includes('过期'));
+        assert(
+          generated === 9 && !activeLogin.browser && cancelled.includes(8) && !profile,
+          '取码时返回 8821 也可重新创建独立扫码请求',
+        );
+        steps = ['reauthorize'];
+        await signInSheet(false, tick);
+        steps = ['web', 'verified'];
+        $('#qr [data-a=webLogin]').click();
+        await until(() => profile === user && !dialog.open);
+        assert(
+          generated === 11 && commits === 3 && cancelled.includes(10),
+          '官方扫码接续仍须经过验证且仅保存一次',
+        );
+        profile = null;
+        await loadAccount();
+        assert(profile === user && $('#me b').textContent === user.nickname, '启动时恢复已验证账号');
+      } finally {
+        cancelLogin();
+        if (dialog.open) dialog.close();
+        ({ rpc, api, profile, liked, accountLists, render } = old);
+        togetherRoom.restore = old.restore;
+        libraryGeneration++;
+        clearTimeout(toastJob);
+        $('#toast').hidden = true;
+        nav();
+      }
+    });
     await group('歌词', async () => {
       let v = decodeLyrics({
         yrc: { lyric: '[0,1500](0,600,0)你(600,900,0)好' },
@@ -2036,6 +2219,7 @@
       try {
         await until(() => innerHeight <= 200 && !document.body.classList.contains('resizing'));
         assert(innerHeight <= 200 && $('footer').clientHeight > 0, '进入迷你窗口');
+        await checkCorners('迷你窗口');
         await shot('miniature');
         $('footer [data-a=miniMenu]').focus();
         await wait(190);
@@ -2115,6 +2299,7 @@
         cards: $$('.hero[data-a=quick]').map((el) => el.getBoundingClientRect()),
       };
       const { sidebar, title, cards } = layout.home;
+      await checkCorners('主窗口');
       assert(
         near(sidebar.x, 8) &&
           near(sidebar.width, 199) &&
@@ -2139,23 +2324,36 @@
       );
       try {
         const shelf = $('.heroes');
+        const bounds = shelf.getBoundingClientRect();
+        assert(
+          [cards[0], cards[2]].every(
+            (r) =>
+              r.left - r.width * 0.006 > bounds.left &&
+              r.right + r.width * 0.006 < bounds.right &&
+              r.top - r.height * 0.006 > bounds.top &&
+              r.bottom + r.height * 0.006 < bounds.bottom,
+          ) && getComputedStyle($('.hero')).borderTopLeftRadius === '15px',
+          '精选卡片悬停放大后四个圆角完整',
+        );
         const next = shelf.parentElement.querySelector('[data-v="1"]'),
           prev = shelf.parentElement.querySelector('[data-v="-1"]');
         next.click();
         await until(() => next.disabled);
         assert(
-          !prev.disabled && near(rect('.hero:nth-child(4)').left, shelf.getBoundingClientRect().left, 4),
+          !prev.disabled && near(rect('.hero:nth-child(4)').left, cards[0].left, 4),
           '分页后正确停在第 4 张精选卡片',
         );
         prev.click();
         await until(() => prev.disabled);
         await resize('main', 1272, 600);
+        await checkCorners('默认尺寸窗口');
         await shot('wide');
         assert(
           near(rect('.hero').width, 225) && rect('.hero:nth-child(4)').right <= rect('.heroes').right,
           '原版默认窗口显示四张精选卡片',
         );
         await resize('narrow', 620, 710);
+        await checkCorners('窄窗口');
         await shot('narrow');
         assert($('main').scrollWidth === $('main').clientWidth && hit('nav [data-v=home]'), '窄窗无横向溢出');
       } finally {
@@ -2323,7 +2521,22 @@
         ['news', newSongs],
         ['podcasts', podcastList],
         ['suggest', async () => (await api('search/suggest/keyword', { s: '周杰' }, 'w+')).result.allMatch],
-        ['qr', async () => (await rpc('qr')).img],
+        [
+          'qr',
+          async () => {
+            const attempt = await rpc('beginLogin');
+            try {
+              const start = await rpc('loginStep', { attempt });
+              if (!start.img?.startsWith('data:image/svg+xml;base64,') || start.key) return '';
+              const next = await rpc('loginStep', { attempt });
+              if (next.state !== 'waiting') return '';
+              report.services.qrWaiting = true;
+              return start.img;
+            } finally {
+              await rpc('cancelLogin', { attempt });
+            }
+          },
+        ],
         [
           'fingerprint',
           async () => fingerprint(new Float32Array(32000).map((_, i) => Math.sin(i * 0.35) * 0.1)),

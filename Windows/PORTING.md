@@ -1,6 +1,6 @@
 # Windows 功能核对
 
-核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。0.9.0 的播放队列、音量与预设见[音频移植说明](AUDIO.md)。0.8.0 的多歌词源、桌面窗口与通知见[歌词功能](LYRICS.md)。0.7.0 的本地曲库、离线解码和恢复另见[本地功能清单](LOCAL.md)。新版与旧版歌词对照见[动画核对](MOTION.md)。0.6.0 的账号、下载和分享见[功能与验证范围](ACCOUNT.md)，0.5.0 的文字 PV 见[独立组件与许可](TextPV/README.md)，自动混音见[BeatNet 验证](AUDIO.md#智能混音)。界面详见[桌面布局对照](LAYOUT.md)和[动效验证方法](MOTION.md)。
+核对对象为 [MeloX 0b5ee73](https://github.com/youshen2/MeloX/tree/0b5ee73a9d0adfc4e35620059c90db033efa0460) 的 [README 功能列表](../README.upstream.md#功能) 以及桌面端、共享服务、音源与移动端歌词实现。按原顺序保留 166 个条目，供后续移植和回归使用。此表列出了功能范围和验证边界，不能用行数推断功能通过率。0.9.0 的播放队列、音量与预设见[音频移植说明](AUDIO.md)。0.8.0 的多歌词源、桌面窗口与通知见[歌词功能](LYRICS.md)。0.7.0 的本地曲库、离线解码和恢复另见[本地功能清单](LOCAL.md)。新版与旧版歌词对照见[动画核对](MOTION.md)。扫码登录、下载和分享见[功能与验证范围](ACCOUNT.md)，0.5.0 的文字 PV 见[独立组件与许可](TextPV/README.md)，自动混音见[BeatNet 验证](AUDIO.md#智能混音)。界面详见[桌面布局对照](LAYOUT.md)和[动效验证方法](MOTION.md)。
 
 - **已实测** 表示至少验证了表中所列路径。实际测量值和范围以每行说明为准。
 - **部分验证** 包括模拟数据测试，表示还有账号、服务、设备或交互没有覆盖。
@@ -8,7 +8,7 @@
 - Rust 文件位于 [src](src/)，前端位于 [ui](ui/)。集成测试见 [smoke.js](tests/smoke.js)。本版的实际结果随 GitHub Release 提供。
 - 上游 `NeteaseDirectClient`、`NeteaseAPI`、`NeteaseSocialAPI` 和 `NeteaseListenTogetherAPI` 对应 [net.rs](src/net.rs)、[catalog.js](ui/catalog.js)、[social.js](ui/social.js)、[messages.js](ui/messages.js) 及 [together.js](ui/together.js)。构建时从 Swift 文件提取允许的接口路径，动态资源 ID 限于十进制。Windows 另有歌手列表兼容请求和音频指纹、登录、云盘上传等专用通道。
 
-0.9.0 的 166 项中，50 项实测了表中所列路径，80 项仅部分验证，另有 10 项替代实现、9 项 Windows 对应功能和 17 项 Apple 专属功能。模拟账号测试不会向网易云发起真实写入。
+0.9.2 的 166 项中，50 项实测了表中所列路径，80 项仅部分验证，另有 10 项替代实现、9 项 Windows 对应功能和 17 项 Apple 专属功能。模拟账号测试不会向网易云发起真实写入。
 
 | 序号 | 上游功能 | 状态 | 主要实现 | 核对说明 |
 | ---: | --- | --- | --- | --- |
@@ -61,7 +61,7 @@
 | 47 | 播客节目搜索 | 已实测 | catalog.js | 测试在当前页按节目名筛选和清空恢复。另支持播客名和简介，跨播客查询受服务端结果限制。 |
 | 48 | 播客订阅 | 部分验证 | catalog.js、social.js | 模拟订阅、退订和订阅列表。实际账号待验。 |
 | 49 | 播客节目播放 | 已实测 | catalog.js、player.js | 实测公开节目 mainSong 解析、流式解码和播放进度。付费节目和地区授权待验。 |
-| 50 | 网易云官方网页登录 | 部分验证 | net.rs、desktop.rs | 生成真实二维码。另有网易云网页登录窗口，未完成扫码或短信登录闭环。 |
+| 50 | 网易云官方网页登录 | 部分验证 | net/login.rs、desktop.rs、social.js | 联测版已实际完成手机扫码授权、保存会话和显示昵称。测试覆盖过期、8821、验证重试与登录取消。官方窗口和短信登录仍待真实联测。 |
 | 51 | 个人主页 | 部分验证 | social.js | 模拟个人资料、关注数和歌单列表。真实账号待验。 |
 | 52 | 歌曲收藏 | 部分验证 | social.js | 模拟收藏请求与本地状态变化，实测页面显示。真实操作待验。 |
 | 53 | 歌单收藏 | 部分验证 | social.js、catalog.js | 模拟收藏及取消收藏请求和列表。真实账号写入待验。 |
